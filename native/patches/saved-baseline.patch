@@ -1,0 +1,417 @@
+--- a/crates/editor/src/items.rs
++++ b/crates/editor/src/items.rs
+@@ -10,7 +10,7 @@
+ use anyhow::{Context as _, Result, anyhow};
+ use collections::{HashMap, HashSet};
+ use file_icons::FileIcons;
+-use fs::MTime;
++
+ use futures::{channel::oneshot, future::try_join_all};
+ use git::status::GitSummary;
+ use gpui::{
+@@ -1257,6 +1257,21 @@
+     }
+ }
+ 
++#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
++struct ViewOptions {
++    wrap: Option<settings::SoftWrap>,
++    zoom: f32,
++}
++
++impl Editor {
++    fn restore_view_options(&mut self, options: Option<ViewOptions>, cx: &mut Context<Self>) {
++        if let Some(options) = options {
++            self.soft_wrap_mode_override = options.wrap;
++            self.set_view_zoom(options.zoom, cx);
++        }
++    }
++}
++
+ impl SerializableItem for Editor {
+     fn serialized_item_kind() -> &'static str {
+         "Editor"
+@@ -1297,6 +1312,8 @@
+                     serialized_editor
+                 } else {
+                     SerializedEditor {
++                        view_options: serialized_editor.view_options,
++                        saved_baseline: None,
+                         abs_path: serialized_editor.abs_path,
+                         contents: None,
+                         language: None,
+@@ -1317,6 +1334,15 @@
+             "Deserialized editor {item_id:?} in workspace {workspace_id:?}, {serialized_editor:?}"
+         );
+ 
++        let view_options = serialized_editor.view_options.as_deref().and_then(|json| {
++            if json.trim_start().starts_with('{') {
++                serde_json::from_str::<ViewOptions>(json).ok()
++            } else {
++                let (wrap, size): (Option<settings::SoftWrap>, Option<f32>) = serde_json::from_str(json).ok()?;
++                let base = f32::from(theme_settings::ThemeSettings::get_global(cx).buffer_font_size(cx));
++                Some(ViewOptions { wrap, zoom: size.map_or(1.0, |size| size / base) })
++            }
++        });
+         match serialized_editor {
+             SerializedEditor {
+                 abs_path: None,
+@@ -1363,6 +1389,7 @@
+                         cx.new(|cx| {
+                             let mut editor = Editor::for_buffer(buffer, Some(project), window, cx);
+ 
++                            editor.restore_view_options(view_options, cx);
+                             editor.read_metadata_from_db(item_id, workspace_id, window, cx);
+                             editor
+                         })
+@@ -1371,6 +1398,7 @@
+             }),
+             SerializedEditor {
+                 abs_path: Some(abs_path),
++                saved_baseline,
+                 contents,
+                 mtime,
+                 ..
+@@ -1392,7 +1420,7 @@
+ 
+                         if let Some(contents) = contents {
+                             buffer.update(cx, |buffer, cx| {
+-                                restore_serialized_buffer_contents(buffer, contents, mtime, cx);
++                                buffer.restore_unsaved_contents(contents, saved_baseline, mtime, cx);
+                             });
+                         }
+ 
+@@ -1401,6 +1429,7 @@
+                                 let mut editor =
+                                     Editor::for_buffer(buffer, Some(project), window, cx);
+ 
++                                editor.restore_view_options(view_options, cx);
+                                 editor.read_metadata_from_db(item_id, workspace_id, window, cx);
+                                 editor
+                             })
+@@ -1422,7 +1451,7 @@
+ 
+                             if let Some(contents) = contents {
+                                 buffer.update(cx, |buffer, cx| {
+-                                    restore_serialized_buffer_contents(buffer, contents, mtime, cx);
++                                    buffer.restore_unsaved_contents(contents, saved_baseline, mtime, cx);
+                                 });
+                             }
+ 
+@@ -1430,6 +1459,7 @@
+                                 cx.new(|cx| {
+                                     let mut editor =
+                                         Editor::for_buffer(buffer, Some(project), window, cx);
++                                    editor.restore_view_options(view_options, cx);
+                                     editor.read_metadata_from_db(item_id, workspace_id, window, cx);
+                                     editor
+                                 })
+@@ -1458,6 +1488,7 @@
+                     cx.new(|cx| {
+                         let mut editor = Editor::for_buffer(buffer, Some(project), window, cx);
+ 
++                        editor.restore_view_options(view_options, cx);
+                         editor.read_metadata_from_db(item_id, workspace_id, window, cx);
+                         editor
+                     })
+@@ -1506,6 +1537,10 @@
+ 
+         let is_dirty = buffer.read(cx).is_dirty();
+         let mtime = buffer.read(cx).saved_mtime();
++        let saved_version = buffer.read(cx).saved_version().clone();
++        let view_options = (self.soft_wrap_mode_override.is_some() || self.view_zoom != 1.0)
++            .then(|| serde_json::to_string(&ViewOptions { wrap: self.soft_wrap_mode_override, zoom: self.view_zoom }).ok())
++            .flatten();
+         let content_language_detection_enabled =
+             buffer.read(cx).content_language_detection_enabled();
+ 
+@@ -1527,7 +1562,11 @@
+                 (None, None)
+             };
+ 
++            let saved_baseline = (contents.is_some() && abs_path.is_some())
++                .then(|| snapshot.text.rope_for_version(&saved_version).to_string());
+             let editor = SerializedEditor {
++                view_options,
++                saved_baseline,
+                 abs_path,
+                 contents,
+                 language,
+@@ -1548,6 +1587,7 @@
+                     | EditorEvent::DirtyChanged
+                     | EditorEvent::BufferEdited
+                     | EditorEvent::FileHandleChanged
++                    | EditorEvent::ViewZoomChanged
+             )
+     }
+ }
+@@ -2339,27 +2379,6 @@
+             path = path.parent()?;
+         }
+         Some(path.display(file.path_style(cx)))
+-    }
+-}
+-
+-/// Restores serialized buffer contents by overwriting the buffer with saved text.
+-/// This is somewhat wasteful since we load the whole buffer from disk then overwrite it,
+-/// but keeps implementation simple as we don't need to persist all metadata from loading
+-/// (git diff base, etc.).
+-fn restore_serialized_buffer_contents(
+-    buffer: &mut Buffer,
+-    contents: String,
+-    mtime: Option<MTime>,
+-    cx: &mut Context<Buffer>,
+-) {
+-    // If we did restore an mtime, store it on the buffer so that
+-    // the next edit will mark the buffer as dirty/conflicted.
+-    if mtime.is_some() {
+-        buffer.did_reload(buffer.version(), buffer.line_ending(), mtime, cx);
+-    }
+-    buffer.set_text(contents, cx);
+-    if let Some(entry) = buffer.peek_undo_stack() {
+-        buffer.forget_transaction(entry.transaction_id());
+     }
+ }
+ 
+@@ -2896,6 +2915,8 @@
+                 .mtime;
+ 
+             let serialized_editor = SerializedEditor {
++                view_options: None,
++                saved_baseline: None,
+                 abs_path: Some(PathBuf::from(path!("/file.rs"))),
+                 contents: Some("fn main() {}".to_string()),
+                 language: Some("Rust".to_string()),
+@@ -2933,6 +2954,8 @@
+ 
+             let item_id = 5678 as ItemId;
+             let serialized_editor = SerializedEditor {
++                view_options: None,
++                saved_baseline: None,
+                 abs_path: Some(PathBuf::from(path!("/file.rs"))),
+                 contents: None,
+                 language: None,
+@@ -2976,6 +2999,8 @@
+ 
+             let item_id = 9012 as ItemId;
+             let serialized_editor = SerializedEditor {
++                view_options: None,
++                saved_baseline: None,
+                 abs_path: None,
+                 contents: Some("hello".to_string()),
+                 language: Some("Rust".to_string()),
+@@ -3019,6 +3044,8 @@
+             let item_id = 9345 as ItemId;
+             let old_mtime = MTime::from_seconds_and_nanos(0, 50);
+             let serialized_editor = SerializedEditor {
++                view_options: None,
++                saved_baseline: None,
+                 abs_path: Some(PathBuf::from(path!("/file.rs"))),
+                 contents: Some("fn main() {}".to_string()),
+                 language: Some("Rust".to_string()),
+@@ -3053,6 +3080,8 @@
+ 
+             let item_id = 10000 as ItemId;
+             let serialized_editor = SerializedEditor {
++                view_options: None,
++                saved_baseline: None,
+                 abs_path: None,
+                 contents: None,
+                 language: None,
+@@ -3107,6 +3136,8 @@
+ 
+             // Simulate serialized state: file with unsaved changes
+             let serialized_editor = SerializedEditor {
++                view_options: None,
++                saved_baseline: None,
+                 abs_path: Some(PathBuf::from(path!("/standalone.rs"))),
+                 contents: Some("modified content".to_string()),
+                 language: Some("Rust".to_string()),
+@@ -3233,6 +3264,8 @@
+         let item_id = 99999 as ItemId;
+ 
+         let serialized_editor = SerializedEditor {
++            view_options: None,
++            saved_baseline: None,
+             abs_path: Some(PathBuf::from(path!("/outside/settings.json"))),
+             contents: None,
+             language: None,
+--- a/crates/editor/src/persistence.rs
++++ b/crates/editor/src/persistence.rs
+@@ -20,6 +20,8 @@
+ #[derive(Clone, Debug, PartialEq, Default)]
+ pub(crate) struct SerializedEditor {
+     pub(crate) abs_path: Option<PathBuf>,
++    pub(crate) saved_baseline: Option<String>,
++    pub(crate) view_options: Option<String>,
+     pub(crate) contents: Option<String>,
+     pub(crate) language: Option<String>,
+     pub(crate) mtime: Option<MTime>,
+@@ -27,7 +29,7 @@
+ 
+ impl StaticColumnCount for SerializedEditor {
+     fn column_count() -> usize {
+-        6
++        8
+     }
+ }
+ 
+@@ -57,7 +59,8 @@
+                 statement.bind::<Option<i32>>(&None, start_index)?
+             }
+         };
+-        Ok(start_index)
++        let start_index = statement.bind(&self.saved_baseline, start_index)?;
++        statement.bind(&self.view_options, start_index)
+     }
+ }
+ 
+@@ -80,7 +83,11 @@
+             .zip(mtime_nanos)
+             .map(|(seconds, nanos)| MTime::from_seconds_and_nanos(seconds as u64, nanos as u32));
+ 
++        let (saved_baseline, start_index) = Column::column(statement, start_index)?;
++        let (view_options, start_index) = Column::column(statement, start_index)?;
+         let editor = Self {
++            view_options,
++            saved_baseline,
+             abs_path,
+             contents,
+             language,
+@@ -227,6 +234,8 @@
+             CREATE INDEX editor_selections_editor_id_workspace_id
+             ON editor_selections (editor_id, workspace_id);
+         ),
++        sql!(ALTER TABLE editors ADD COLUMN saved_baseline TEXT;),
++        sql!(ALTER TABLE editors ADD COLUMN view_options TEXT;),
+     ];
+ }
+ 
+@@ -240,7 +249,7 @@
+ impl EditorDb {
+     query! {
+         pub fn get_serialized_editor(item_id: ItemId, workspace_id: WorkspaceId) -> Result<Option<SerializedEditor>> {
+-            SELECT path, buffer_path, contents, language, mtime_seconds, mtime_nanos FROM editors
++            SELECT path, buffer_path, contents, language, mtime_seconds, mtime_nanos, saved_baseline, view_options FROM editors
+             WHERE item_id = ? AND workspace_id = ?
+         }
+     }
+@@ -248,9 +257,9 @@
+     query! {
+         pub async fn save_serialized_editor(item_id: ItemId, workspace_id: WorkspaceId, serialized_editor: SerializedEditor) -> Result<()> {
+             INSERT INTO editors
+-                (item_id, workspace_id, path, buffer_path, contents, language, mtime_seconds, mtime_nanos)
++                (item_id, workspace_id, path, buffer_path, contents, language, mtime_seconds, mtime_nanos, saved_baseline, view_options)
+             VALUES
+-                (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
++                (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT DO UPDATE SET
+                 item_id = ?1,
+                 workspace_id = ?2,
+@@ -259,7 +268,9 @@
+                 contents = ?5,
+                 language = ?6,
+                 mtime_seconds = ?7,
+-                mtime_nanos = ?8
++                mtime_nanos = ?8,
++                saved_baseline = ?9,
++                view_options = ?10
+         }
+     }
+ 
+@@ -426,6 +437,8 @@
+         let editor_db = cx.update(|cx| EditorDb::global(cx));
+ 
+         let serialized_editor = SerializedEditor {
++            view_options: None,
++            saved_baseline: None,
+             abs_path: Some(PathBuf::from("testing.txt")),
+             contents: None,
+             language: None,
+@@ -445,6 +458,8 @@
+ 
+         // Now update contents and language
+         let serialized_editor = SerializedEditor {
++            view_options: None,
++            saved_baseline: Some("Saved text".into()),
+             abs_path: Some(PathBuf::from("testing.txt")),
+             contents: Some("Test".to_owned()),
+             language: Some("Go".to_owned()),
+@@ -464,6 +479,8 @@
+ 
+         // Now set all the fields to NULL
+         let serialized_editor = SerializedEditor {
++            view_options: None,
++            saved_baseline: None,
+             abs_path: None,
+             contents: None,
+             language: None,
+@@ -483,6 +500,8 @@
+ 
+         // Storing and retrieving mtime
+         let serialized_editor = SerializedEditor {
++            view_options: None,
++            saved_baseline: None,
+             abs_path: None,
+             contents: None,
+             language: None,
+--- a/crates/language/src/buffer.rs
++++ b/crates/language/src/buffer.rs
+@@ -1697,6 +1697,57 @@
+         rx
+     }
+ 
++    /// Record the disk revision integrated by a three-way merge. Undo returns to the
++    /// previous working copy, while subsequent comparisons use the new disk baseline.
++    pub fn apply_disk_merge(
++        &mut self,
++        disk: String,
++        merged: String,
++        mtime: MTime,
++        cx: &mut Context<Self>,
++    ) {
++        self.finalize_last_transaction();
++        self.start_transaction();
++        self.set_text(disk, cx);
++        self.has_conflict = false;
++        self.did_reload(self.version(), self.line_ending(), Some(mtime), cx);
++        self.set_text(merged, cx);
++        self.end_transaction(cx);
++        self.finalize_last_transaction();
++    }
++
++    /// Restore a working copy and its saved revision without writing either version to disk.
++    pub fn restore_unsaved_contents(
++        &mut self,
++        contents: String,
++        saved_baseline: Option<String>,
++        mtime: Option<MTime>,
++        cx: &mut Context<Self>,
++    ) {
++        // Restoring another pane may already have populated this shared buffer.
++        if self.is_dirty() {
++            return;
++        }
++        let mut disk_changed = false;
++        if let Some(baseline) = saved_baseline {
++            disk_changed = !self.text_snapshot().as_rope().chars().eq(baseline.chars());
++            if disk_changed {
++                self.set_text(baseline, cx);
++                if let Some(entry) = self.peek_undo_stack() {
++                    self.forget_transaction(entry.transaction_id());
++                }
++            }
++        }
++        self.did_reload(self.version(), self.line_ending(), mtime, cx);
++        self.set_text(contents, cx);
++        if let Some(entry) = self.peek_undo_stack() {
++            self.forget_transaction(entry.transaction_id());
++        }
++        if disk_changed {
++            self.set_conflict();
++        }
++    }
++
+     /// This method is called to signal that the buffer has been reloaded.
+     pub fn did_reload(
+         &mut self,

@@ -1,0 +1,104 @@
+[package]
+name = "monapad-native"
+version = "2.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+assets.workspace = true
+client.workspace = true
+command_palette.workspace = true
+db.workspace = true
+diffy.workspace = true
+dirs.workspace = true
+dprint-plugin-markdown = "=0.29.0"
+editor.workspace = true
+encoding_rs.workspace = true
+encoding_selector.workspace = true
+feature_flags.workspace = true
+file_finder.workspace = true
+fs.workspace = true
+futures.workspace = true
+git.workspace = true
+git_ui_core.workspace = true
+go_to_line.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+gpui_tokio.workspace = true
+grammars = { workspace = true, features = ["load-grammars"] }
+keymap_editor.workspace = true
+language.workspace = true
+language_selector.workspace = true
+lindera-segmenter = { version = "=7.0.0", features = ["embed-ipadic"], default-features = false }
+line_ending_selector.workspace = true
+local-ip-address = "0.6"
+markdown_preview.workspace = true
+pulldown-cmark.workspace = true
+menu.workspace = true
+multi_buffer.workspace = true
+node_runtime.workspace = true
+outline.workspace = true
+paths.workspace = true
+picker.workspace = true
+platform_title_bar.workspace = true
+project.workspace = true
+project_panel.workspace = true
+raw-window-handle.workspace = true
+qrcode = { version = "=0.15.0", default-features = false, features = ["std"] }
+regex.workspace = true
+release_channel.workspace = true
+reqwest.workspace = true
+search.workspace = true
+semver.workspace = true
+serde.workspace = true
+rusty-leveldb = "4.0.2"
+serde_json.workspace = true
+serde_json_lenient.workspace = true
+serde_yaml.workspace = true
+session.workspace = true
+settings.workspace = true
+sha2.workspace = true
+sys-locale = "0.3"
+tab_switcher.workspace = true
+tempfile.workspace = true
+theme.workspace = true
+theme_selector.workspace = true
+theme_settings.workspace = true
+tiny_http.workspace = true
+tree-sitter-batch = "=0.11.1"
+tree-sitter-c-sharp = "=0.24.0"
+tree-sitter-containerfile = "=0.9.2"
+tree-sitter-html = "=0.23.2"
+tree-sitter-ini = "=1.4.0"
+tree-sitter-java = "=0.23.5"
+tree-sitter-less = "=1.0.0"
+tree-sitter-php = "=0.25.2"
+tree-sitter-powershell = "=0.26.6"
+tree-sitter-ruby = "=0.23.1"
+tree-sitter-scss-modern = "=0.2.0"
+tree-sitter-sequel = "=0.3.13"
+tree-sitter-xml = "=0.7.0"
+tree-sitter-language = "0.1.8"
+tree-sitter.workspace = true
+ui.workspace = true
+ui_input.workspace = true
+ui_prompt.workspace = true
+util.workspace = true
+uuid.workspace = true
+workspace.workspace = true
+worktree.workspace = true
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Storage_Xps", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+zed_actions.workspace = true
+
+[build-dependencies]
+cc = "1"
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+settings = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3.0"

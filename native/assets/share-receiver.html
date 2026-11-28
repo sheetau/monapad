@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="__LANG__">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Monapad</title>
+  <style nonce="__NONCE__">
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      background: #000;
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    main {
+      min-height: 100vh;
+      padding: 18px 16px 88px;
+    }
+    pre {
+      margin: 0;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    a {
+      color: #fff;
+      text-decoration: underline;
+      text-underline-offset: 0.14em;
+    }
+    .copy-source { position: fixed; left: -10000px; top: 0; }
+    .actions {
+      position: fixed;
+      right: 14px;
+      bottom: 0;
+      display: flex;
+      padding: 0 0 calc(14px + env(safe-area-inset-bottom));
+    }
+    button {
+      min-width: 96px;
+      min-height: 42px;
+      padding: 0 18px;
+      border: 1px solid #18181a;
+      border-radius: 21px;
+      background: #18181a;
+      color: #fff;
+      font: inherit;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <pre id="note"></pre>
+  </main>
+  <div class="actions">
+    <button id="copy" type="button" aria-live="polite"></button>
+  </div>
+  <script nonce="__NONCE__">
+    const data = __DATA__;
+    document.title = data.title;
+    const note = document.getElementById("note");
+    const copyButton = document.getElementById("copy");
+
+    copyButton.textContent = data.copy;
+
+    function isSafeHttpUrl(value) {
+      try {
+        const url = new URL(value);
+        return url.protocol === "http:" || url.protocol === "https:";
+      } catch {
+        return false;
+      }
+    }
+
+    function appendLinkedText(container, text) {
+      const urlPattern = /https?:\/\/[^\s<>"']+/g;
+      let lastIndex = 0;
+      for (const match of text.matchAll(urlPattern)) {
+        const urlText = match[0];
+        const index = match.index || 0;
+        if (index > lastIndex) {
+          container.appendChild(document.createTextNode(text.slice(lastIndex, index)));
+        }
+        if (isSafeHttpUrl(urlText)) {
+          const link = document.createElement("a");
+          link.href = urlText;
+          link.textContent = urlText;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          container.appendChild(link);
+        } else {
+          container.appendChild(document.createTextNode(urlText));
+        }
+        lastIndex = index + urlText.length;
+      }
+      if (lastIndex < text.length) {
+        container.appendChild(document.createTextNode(text.slice(lastIndex)));
+      }
+    }
+
+    appendLinkedText(note, data.text);
+
+    async function copyText() {
+      try {
+        await navigator.clipboard.writeText(data.text);
+      } catch {
+        const source = document.createElement("textarea");
+        source.className = "copy-source";
+        source.readOnly = true;
+        source.value = data.text;
+        document.body.appendChild(source);
+        try {
+          source.select();
+          source.setSelectionRange(0, source.value.length);
+          if (!document.execCommand("copy")) return;
+        } finally {
+          source.remove();
+          copyButton.focus({ preventScroll: true });
+        }
+      }
+      copyButton.textContent = data.copied;
+      setTimeout(() => {
+        copyButton.textContent = data.copy;
+      }, 1200);
+    }
+
+    copyButton.addEventListener("click", copyText);
+  </script>
+</body>
+</html>

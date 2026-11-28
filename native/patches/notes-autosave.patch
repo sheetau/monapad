@@ -1,0 +1,89 @@
+diff --git a/crates/workspace/src/item.rs b/crates/workspace/src/item.rs
+index 76ca9ad..dacf110 100644
+--- a/crates/workspace/src/item.rs
++++ b/crates/workspace/src/item.rs
+@@ -475,6 +475,10 @@ where
+     }
+ }
+ 
++/// An embedding application can choose a different save policy for managed documents.
++pub struct ItemAutosave(pub fn(&dyn ItemHandle, &App) -> Option<AutosaveSetting>);
++impl gpui::Global for ItemAutosave {}
++
+ pub trait ItemHandle: 'static + Send {
+     fn item_focus_handle(&self, cx: &App) -> FocusHandle;
+     fn subscribe_to_item_events(
+@@ -570,6 +574,7 @@ pub trait ItemHandle: 'static + Send {
+     fn show_toolbar(&self, cx: &App) -> bool;
+     fn pixel_position_of_cursor(&self, cx: &App) -> Option<Point<Pixels>>;
+     fn downgrade_item(&self) -> Box<dyn WeakItemHandle>;
++    fn autosave_setting(&self, cx: &App) -> AutosaveSetting;
+     fn workspace_settings<'a>(&self, cx: &'a App) -> &'a WorkspaceSettings;
+     fn preserve_preview(&self, cx: &App) -> bool;
+     fn include_in_nav_history(&self) -> bool;
+@@ -672,6 +677,12 @@ impl<T: Item> ItemHandle for Entity<T> {
+         <T as Item>::active_project_path(self.read(cx), cx)
+     }
+ 
++    fn autosave_setting(&self, cx: &App) -> AutosaveSetting {
++        cx.try_global::<ItemAutosave>()
++            .and_then(|policy| (policy.0)(self, cx))
++            .unwrap_or_else(|| self.workspace_settings(cx).autosave)
++    }
++
+     fn workspace_settings<'a>(&self, cx: &'a App) -> &'a WorkspaceSettings {
+         if let Some(project_path) = self.project_path(cx) {
+             WorkspaceSettings::get(
+@@ -937,7 +948,7 @@ impl<T: Item> ItemHandle for Entity<T> {
+                         }
+ 
+                         ItemEvent::Edit => {
+-                            let autosave = item.workspace_settings(cx).autosave;
++                            let autosave = item.autosave_setting(cx);
+ 
+                             if let AutosaveSetting::AfterDelay { milliseconds } = autosave {
+                                 let delay = Duration::from_millis(milliseconds.0);
+@@ -967,7 +978,7 @@ impl<T: Item> ItemHandle for Entity<T> {
+                 window,
+                 move |workspace, _event, window, cx| {
+                     if let Some(item) = weak_item.upgrade()
+-                        && item.workspace_settings(cx).autosave == AutosaveSetting::OnFocusChange
++                        && item.autosave_setting(cx) == AutosaveSetting::OnFocusChange
+                     {
+                         // Only trigger autosave if focus has truly left the item.
+                         // If focus is still within the item's hierarchy (e.g., moved to a context menu),
+diff --git a/crates/workspace/src/pane.rs b/crates/workspace/src/pane.rs
+index 9e4d722..958eec9 100644
+--- a/crates/workspace/src/pane.rs
++++ b/crates/workspace/src/pane.rs
+@@ -2380,7 +2380,7 @@ impl Pane {
+             if save_intent == SaveIntent::Close {
+                 let will_autosave = cx.update(|_window, cx| {
+                     item.can_autosave(cx)
+-                        && item.workspace_settings(cx).autosave.should_save_on_close()
++                        && item.autosave_setting(cx).should_save_on_close()
+                 })?;
+                 if !will_autosave {
+                     let item_id = item.item_id();
+@@ -2532,7 +2532,7 @@ impl Pane {
+         cx: &mut App,
+     ) -> Task<Result<()>> {
+         let format = !matches!(
+-            item.workspace_settings(cx).autosave,
++            item.autosave_setting(cx),
+             AutosaveSetting::AfterDelay { .. }
+         );
+         if item.can_autosave(cx) {
+diff --git a/crates/workspace/src/workspace.rs b/crates/workspace/src/workspace.rs
+index f194480..99f611d 100644
+--- a/crates/workspace/src/workspace.rs
++++ b/crates/workspace/src/workspace.rs
+@@ -7749,7 +7749,7 @@ impl Workspace {
+                     }
+                     for item in pane.items() {
+                         if matches!(
+-                            item.workspace_settings(cx).autosave,
++                            item.autosave_setting(cx),
+                             AutosaveSetting::OnWindowChange | AutosaveSetting::OnFocusChange
+                         ) {
+                             Pane::autosave_item(item.as_ref(), self.project.clone(), window, cx)

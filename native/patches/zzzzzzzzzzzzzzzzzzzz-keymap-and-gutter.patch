@@ -1,0 +1,844 @@
+--- a/crates/ui/src/components/tooltip.rs
++++ b/crates/ui/src/components/tooltip.rs
+@@ -188,10 +188,10 @@
+         tooltip_container(cx, |el, _| {
+             el.child(
+                 h_flex()
+-                    .gap_4()
++                    .gap_1p5()
+                     .child(div().max_w_72().child(self.title.clone()))
+                     .when_some(self.key_binding.clone(), |this, key_binding| {
+-                        this.justify_between().child(key_binding)
++                        this.child(key_binding.size(gpui::px(crate::TEXT_SM)))
+                     }),
+             )
+             .when_some(self.meta.clone(), |this, meta| {
+--- a/crates/editor/src/editor.rs
++++ b/crates/editor/src/editor.rs
+@@ -1830,10 +1830,9 @@
+         tooltip_container(cx, move |this, _| {
+             this.child(
+                 h_flex()
+-                    .justify_between()
+-                    .gap_4()
++                    .gap_1p5()
+                     .child(intent.as_str())
+-                    .child(key_binding),
++                    .child(key_binding.size(px(ui::TEXT_SM))),
+             )
+             .child(
+                 Label::new(meta_text)
+@@ -4438,6 +4437,9 @@
+     fn render_bookmark(&self, row: DisplayRow, cx: &mut Context<Self>) -> IconButton {
+         let focus_handle = self.focus_handle.clone();
+         IconButton::new(("bookmark indicator", row.0 as usize), IconName::Bookmark)
++            .when_some(self.gutter_dimensions.notebook_columns, |button, columns| {
++                button.square_size(columns.marker_width)
++            })
+             .icon_size(IconSize::XSmall)
+             .size(ui::ButtonSize::None)
+             .icon_color(Color::Info)
+@@ -4908,6 +4910,9 @@
+         let focus_handle = self.focus_handle.clone();
+         let has_context_menu = self.has_mouse_context_menu();
+         IconButton::new(("add_breakpoint_button", row.0 as usize), intent.icon())
++            .when_some(self.gutter_dimensions.notebook_columns, |button, columns| {
++                button.square_size(columns.marker_width)
++            })
+             .icon_size(IconSize::XSmall)
+             .size(ui::ButtonSize::None)
+             .icon_color(intent.color())
+@@ -12647,11 +12652,17 @@
+                 let fold_width = if gutter_settings.folds { control_width } else { Pixels::ZERO };
+                 let number_padding = if show_line_numbers { ch_advance / 2. } else { Pixels::ZERO };
+                 let number_width = if show_line_numbers {
+-                    let digits = self.widest_line_number().max(1).ilog10() + 1;
+-                    let widest_digit = ('0'..='9').filter_map(|digit| {
+-                        cx.text_system().advance(font_id, font_size, digit).ok()
+-                    }).map(|advance| advance.width).fold(ch_advance, Pixels::max);
+-                    widest_digit * digits as f32
++                    let last_number = SharedString::from(self.widest_line_number().to_string());
++                    window.text_system().shape_line(
++                        last_number.clone(),
++                        font_size,
++                        &[TextRun {
++                            len: last_number.len(),
++                            font: style.text.font(),
++                            ..Default::default()
++                        }],
++                        None,
++                    ).width
+                 } else {
+                     Pixels::ZERO
+                 };
+--- a/crates/keymap_editor/src/keymap_editor.rs
++++ b/crates/keymap_editor/src/keymap_editor.rs
+@@ -54,8 +54,7 @@
+     },
+ };
+ 
+-const NO_ACTION_ARGUMENTS_TEXT: SharedString = SharedString::new_static("<no arguments>");
+-const COLS: usize = 6;
++const COLS: usize = 5;
+ 
+ actions!(
+     keymap_editor,
+@@ -84,6 +83,20 @@
+         ShowMatchingKeybinds
+     ]
+ );
++
++/// A host can expose localized command variants without changing on-disk action IDs.
++pub struct PublishedCommand {
++    pub action: Box<dyn gpui::Action>,
++    pub label: SharedString,
++    pub arguments: Option<&'static str>,
++}
++
++pub type ChooseCommand = Box<dyn Fn(usize, &mut Window, &mut App)>;
++pub struct PublishedCommands {
++    pub list: fn(&Workspace, &Window, &App) -> Vec<PublishedCommand>,
++    pub choose: fn(&mut Workspace, Vec<SharedString>, &mut Window, &mut App, ChooseCommand),
++}
++impl Global for PublishedCommands {}
+ 
+ pub fn init(cx: &mut App) {
+     let keymap_event_channel = KeymapEventChannel::new();
+@@ -429,7 +442,7 @@
+     }
+ }
+ 
+-struct KeymapEditor {
++pub struct KeymapEditor {
+     workspace: WeakEntity<Workspace>,
+     focus_handle: FocusHandle,
+     _keymap_subscription: Subscription,
+@@ -582,7 +595,7 @@
+ 
+         let filter_editor = cx.new(|cx| {
+             let mut editor = Editor::single_line(window, cx);
+-            editor.set_placeholder_text("Filter action names…", window, cx);
++            editor.set_placeholder_text(ui::localized("keys.filter", "Filter action names…"), window, cx);
+             editor
+         });
+ 
+@@ -655,15 +668,13 @@
+                     COLS,
+                     vec![
+                         DefiniteLength::Absolute(AbsoluteLength::Pixels(px(36.))),
+-                        DefiniteLength::Fraction(0.25),
++                        DefiniteLength::Fraction(0.42),
+                         DefiniteLength::Fraction(0.20),
+-                        DefiniteLength::Fraction(0.14),
+-                        DefiniteLength::Fraction(0.45),
++                        DefiniteLength::Fraction(0.27),
+                         DefiniteLength::Fraction(0.08),
+                     ],
+                     vec![
+                         TableResizeBehavior::None,
+-                        TableResizeBehavior::Resizable,
+                         TableResizeBehavior::Resizable,
+                         TableResizeBehavior::Resizable,
+                         TableResizeBehavior::Resizable,
+@@ -835,6 +846,7 @@
+     fn process_bindings(
+         json_language: Arc<Language>,
+         zed_keybind_context_language: Arc<Language>,
++        published: Option<&[PublishedCommand]>,
+         humanized_action_names: &HumanizedActionNameCache,
+         cx: &mut App,
+     ) -> (
+@@ -854,6 +866,7 @@
+                 .filter_map(|(name, schema)| schema.is_some().then_some(name)),
+         );
+ 
++        let mut bound_commands = HashSet::default();
+         let mut processed_bindings = Vec::new();
+         let mut string_match_candidates = Vec::new();
+ 
+@@ -865,7 +878,7 @@
+             let source = key_binding
+                 .meta()
+                 .map(KeybindSource::from_meta)
+-                .unwrap_or(KeybindSource::Unknown);
++                .unwrap_or(KeybindSource::Default);
+ 
+             let keystroke_text = ui::text_for_keybinding_keystrokes(key_binding.keystrokes(), cx);
+             let is_no_action = gpui::is_no_action(key_binding.action());
+@@ -889,7 +902,7 @@
+             let action_arguments = key_binding
+                 .action_input()
+                 .map(|arguments| SyntaxHighlightedText::new(arguments, json_language.clone()));
+-            let action_information = ActionInformation::new(
++            let mut action_information = ActionInformation::new(
+                 action_name,
+                 action_arguments,
+                 &actions_with_schemas,
+@@ -897,6 +910,15 @@
+                 humanized_action_names,
+             );
+ 
++            let visible = published.is_none_or(|commands| {
++                commands.iter().enumerate().find(|(_, command)| command.action.partial_eq(key_binding.action()))
++                    .is_some_and(|(index, command)| {
++                        bound_commands.insert(index);
++                        action_information.humanized_name = command.label.clone();
++                        action_information.documentation = None;
++                        true
++                    })
++            });
+             let index = processed_bindings.len();
+             let string_match_candidate =
+                 StringMatchCandidate::new(index, &action_information.humanized_name);
+@@ -909,9 +931,25 @@
+                 is_unbound_by_unbind,
+                 action_information,
+             ));
+-            string_match_candidates.push(string_match_candidate);
+-        }
+-
++            if visible {
++                string_match_candidates.push(string_match_candidate);
++            }
++        }
++
++        if let Some(commands) = published {
++            // Keep hidden bindings in the conflict index, but never in the search results.
++            unmapped_action_names.clear();
++            for (index, command) in commands.iter().enumerate() {
++                if bound_commands.contains(&index) { continue; }
++                let name = command.action.name();
++                let args = command.arguments.map(|args| SyntaxHighlightedText::new(args, json_language.clone()));
++                let mut action = ActionInformation::new(name, args, &actions_with_schemas, action_documentation, humanized_action_names);
++                action.humanized_name = command.label.clone();
++                action.documentation = None;
++                string_match_candidates.push(StringMatchCandidate::new(processed_bindings.len(), &command.label));
++                processed_bindings.push(ProcessedBinding::Unmapped(action));
++            }
++        }
+         for action_name in unmapped_action_names.into_iter() {
+             let index = processed_bindings.len();
+             let action_information = ActionInformation::new(
+@@ -935,8 +973,16 @@
+     }
+ 
+     fn on_keymap_changed(&mut self, window: &mut Window, cx: &mut Context<KeymapEditor>) {
++        self.filter_editor.update(cx, |editor, cx| {
++            editor.set_placeholder_text(ui::localized("keys.filter", "Search commands…"), window, cx);
++        });
+         let workspace = self.workspace.clone();
+         cx.spawn_in(window, async move |this, cx| {
++            let published = cx.update(|window, cx| {
++                cx.try_global::<PublishedCommands>().and_then(|catalog| {
++                    Some((catalog.list)(workspace.upgrade()?.read(cx), window, cx))
++                })
++            })?;
+             let json_language = load_json_language(workspace.clone(), cx).await;
+             let zed_keybind_context_language =
+                 load_keybind_context_language(workspace.clone(), cx).await;
+@@ -946,6 +992,7 @@
+                     Self::process_bindings(
+                         json_language,
+                         zed_keybind_context_language,
++                        published.as_deref(),
+                         &this.humanized_action_names,
+                         cx,
+                     );
+@@ -958,9 +1005,8 @@
+                 this.matches = this
+                     .string_match_candidates
+                     .iter()
+-                    .enumerate()
+-                    .map(|(ix, candidate)| StringMatch {
+-                        candidate_id: ix,
++                    .map(|candidate| StringMatch {
++                        candidate_id: candidate.id,
+                         score: 0.0,
+                         positions: vec![],
+                         string: candidate.string.clone(),
+@@ -1108,29 +1154,29 @@
+             let context_menu = ContextMenu::build(window, cx, |menu, _window, _cx| {
+                 menu.context(self.focus_handle.clone())
+                     .when(selected_binding_is_unmapped, |this| {
+-                        this.action("Create", Box::new(CreateBinding))
++                        this.action(ui::localized("keys.create", "Create"), Box::new(CreateBinding))
+                     })
+                     .action_disabled_when(
+                         selected_binding_is_non_interactable,
+-                        "Edit",
++                        ui::localized("keys.edit", "Edit"),
+                         Box::new(EditBinding),
+                     )
+                     .action_disabled_when(
+                         selected_binding_is_non_interactable,
+-                        "Delete",
++                        ui::localized("sidePanel.delete", "Delete"),
+                         Box::new(DeleteBinding),
+                     )
+                     .separator()
+-                    .action("Copy Action", Box::new(CopyAction))
++                    .action(ui::localized("keys.copyCommand", "Copy Action"), Box::new(CopyAction))
+                     .action_disabled_when(
+                         selected_binding_has_no_context,
+-                        "Copy Context",
++                        ui::localized("keys.copyContext", "Copy Context"),
+                         Box::new(CopyContext),
+                     )
+                     .separator()
+                     .action_disabled_when(
+                         selected_binding_has_no_context,
+-                        "Show Matching Keybindings",
++                        ui::localized("keys.showSame", "Show Matching Keybindings"),
+                         Box::new(ShowMatchingKeybinds),
+                     )
+             });
+@@ -1171,7 +1217,7 @@
+             base_button_style(index, IconName::Warning)
+                 .icon_color(Color::Warning)
+                 .disabled(true)
+-                .tooltip(Tooltip::text("This action is unbound"))
++                .tooltip(Tooltip::text(ui::localized("keys.unassigned", "This action is unbound")))
+         } else if self.filter_state != FilterState::Conflicts
+             && let Some(conflict) = conflict
+         {
+@@ -1180,9 +1226,9 @@
+                     .icon_color(Color::Warning)
+                     .tooltip(|_window, cx| {
+                         Tooltip::with_meta(
+-                            "View conflicts",
++                            ui::localized("keys.conflicts", "View conflicts"),
+                             Some(&ToggleConflictFilter),
+-                            concat!("Use ", ui::alt_key_name!(), "+click to show all conflicts"),
++                            ui::localized("keys.conflicts", "Conflicts"),
+                             cx,
+                         )
+                     })
+@@ -1199,9 +1245,9 @@
+                 base_button_style(index, IconName::Info)
+                     .tooltip(|_window, cx| {
+                         Tooltip::with_meta(
+-                            "Edit this binding",
++                            ui::localized("keys.edit", "Edit this binding"),
+                             Some(&ShowMatchingKeybinds),
+-                            "This binding is overridden by other bindings.",
++                            ui::localized("keys.overridden", "This binding is overridden by other bindings."),
+                             cx,
+                         )
+                     })
+@@ -1214,7 +1260,7 @@
+                 base_button_style(index, IconName::Info)
+                     .tooltip(|_window, cx| {
+                         Tooltip::with_meta(
+-                            "Show matching keybinds",
++                            ui::localized("keys.showSame", "Show matching keybinds"),
+                             Some(&ShowMatchingKeybinds),
+                             concat!(
+                                 "This binding is overridden by other bindings.\nUse ",
+@@ -1245,7 +1291,7 @@
+                 })
+                 .when(
+                     self.show_hover_menus && !self.context_menu_deployed(),
+-                    |this| this.tooltip(Tooltip::for_action_title("Edit Keybinding", &EditBinding)),
++                    |this| this.tooltip(Tooltip::for_action_title(ui::localized("keys.edit", "Edit Keybinding"), &EditBinding)),
+                 )
+                 .on_click(cx.listener(move |this, _, window, cx| {
+                     this.select_index(index, None, window, cx);
+@@ -1270,7 +1316,7 @@
+             (FilterState::All, SearchMode::Normal) => "No matches found for the provided query",
+         };
+ 
+-        Label::new(hint).color(Color::Muted).into_any_element()
++        Label::new(ui::localized("keys.noMatch", hint)).color(Color::Muted).into_any_element()
+     }
+ 
+     fn select_next(&mut self, _: &menu::SelectNext, window: &mut Window, cx: &mut Context<Self>) {
+@@ -1339,7 +1385,17 @@
+         if !create && keybind.is_unbound_by_unbind() {
+             return;
+         }
+-        let keybind = keybind.clone();
++        self.show_binding_dialog(create, keybind.clone(), keybind_index, window, cx);
++    }
++
++    fn show_binding_dialog(
++        &mut self,
++        create: bool,
++        keybind: ProcessedBinding,
++        keybind_index: usize,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
+         let keymap_editor = cx.entity();
+ 
+         let keystroke = keybind.keystroke_text().cloned().unwrap_or_default();
+@@ -1352,7 +1408,10 @@
+             .context()
+             .map(|context| context.local_str().unwrap_or("global"));
+         let action = keybind.action().name;
+-        let source = keybind.keybind_source().map(|source| source.name());
++        let source = keybind.keybind_source().map(|source| match source {
++                                            KeybindSource::User => ui::localized("keys.user", "User"),
++                                            _ => ui::localized("keys.default", "Default"),
++                                        });
+ 
+         telemetry::event!(
+             "Edit Keybinding Modal Opened",
+@@ -1402,6 +1461,27 @@
+         window: &mut Window,
+         cx: &mut Context<Self>,
+     ) {
++        if let Some(picker) = cx.try_global::<PublishedCommands>().map(|catalog| catalog.choose) {
++            let mut commands: Vec<_> = self.string_match_candidates.iter()
++                .map(|candidate| self.keybindings[candidate.id].action().clone())
++                .collect();
++            commands.sort_by(|left, right| left.humanized_name.cmp(&right.humanized_name));
++            commands.dedup_by(|left, right| left.humanized_name == right.humanized_name);
++            let labels = commands.iter().map(|action| action.humanized_name.clone()).collect();
++            let editor = cx.weak_entity();
++            let choose: ChooseCommand = Box::new(move |index, window, cx| {
++                let Some(action) = commands.get(index).cloned() else { return };
++                let editor = editor.clone();
++                window.defer(cx, move |window, cx| {
++                    editor.update(cx, |editor, cx| {
++                        let index = editor.keybindings.len();
++                        editor.show_binding_dialog(true, ProcessedBinding::Unmapped(action), index, window, cx);
++                    }).log_err();
++                });
++            });
++            self.workspace.update(cx, |ws, cx| picker(ws, labels, window, cx, choose)).log_err();
++            return;
++        }
+         let keymap_editor = cx.entity();
+ 
+         let action_information = ActionInformation::new(
+@@ -1644,27 +1724,27 @@
+ 
+                         menu = menu
+                             .context(focus_handle.clone())
+-                            .header("Filters")
++                            .header(ui::localized("keys.filters", "Filters"))
+                             .map(add_filter(
+-                                "Conflicts",
++                                ui::localized("keys.conflicts", "Conflicts"),
+                                 matches!(filter_state, FilterState::Conflicts),
+                                 Some(ToggleConflictFilter.boxed_clone()),
+                                 &focus_handle,
+                                 &keymap_editor,
+                                 None,
+                             ))
+-                            .map(add_filter(
++                            .when(!cx.has_global::<PublishedCommands>(), |menu| menu.map(add_filter(
+                                 "No Action",
+                                 show_no_action_bindings,
+                                 Some(ToggleNoActionBindings.boxed_clone()),
+                                 &focus_handle,
+                                 &keymap_editor,
+                                 None,
+-                            ))
++                            )))
+                             .separator()
+-                            .header("Categories")
++                            .header(ui::localized("keys.source", "Categories"))
+                             .map(add_filter(
+-                                "User",
++                                ui::localized("keys.user", "User"),
+                                 source_filters.user,
+                                 None,
+                                 &focus_handle,
+@@ -1674,7 +1754,7 @@
+                                 }),
+                             ))
+                             .map(add_filter(
+-                                "Default",
++                                ui::localized("keys.default", "Default"),
+                                 source_filters.zed_defaults,
+                                 None,
+                                 &focus_handle,
+@@ -1683,7 +1763,7 @@
+                                     editor.toggle_zed_defaults_filter(cx);
+                                 }),
+                             ))
+-                            .map(add_filter(
++                            .when(!cx.has_global::<PublishedCommands>(), |menu| menu.map(add_filter(
+                                 "Vim",
+                                 source_filters.vim_defaults,
+                                 None,
+@@ -1692,7 +1772,7 @@
+                                 Some(|editor, cx| {
+                                     editor.toggle_vim_defaults_filter(cx);
+                                 }),
+-                            ));
++                            )));
+                         menu
+                     }
+                 }))
+@@ -1709,7 +1789,7 @@
+                         self.keybinding_conflict_state.any_user_binding_conflicts(),
+                         |this| this.indicator(Indicator::dot().color(Color::Warning)),
+                     ),
+-                Tooltip::text("Filters"),
++                Tooltip::text(ui::localized("keys.filters", "Filters")),
+             );
+ 
+         fn add_filter(
+@@ -1933,7 +2013,6 @@
+ }
+ 
+ impl KeybindContextString {
+-    const GLOBAL: SharedString = SharedString::new_static("<global>");
+ 
+     pub fn local(&self) -> Option<&SharedString> {
+         match self {
+@@ -1954,7 +2033,7 @@
+     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+         match self {
+             KeybindContextString::Global => {
+-                muted_styled_text(KeybindContextString::GLOBAL, cx).into_any_element()
++                muted_styled_text(ui::localized("keys.global", "Global").into(), cx).into_any_element()
+             }
+             KeybindContextString::Local(name, language) => {
+                 SyntaxHighlightedText::new(name, language).into_any_element()
+@@ -1975,7 +2054,7 @@
+     type Event = ();
+ 
+     fn tab_content_text(&self, _detail: usize, _cx: &App) -> ui::SharedString {
+-        "Keymap Editor".into()
++        ui::localized("menu.keymap", "Keymap Editor").into()
+     }
+ }
+ 
+@@ -1985,7 +2064,7 @@
+             let button = IconButton::new("keystrokes-exact-match", IconName::CaseSensitive)
+                 .tooltip(move |_window, cx| {
+                     Tooltip::for_action(
+-                        "Toggle Exact Match Mode",
++                        ui::localized("keys.exact", "Toggle Exact Match Mode"),
+                         &ToggleExactKeystrokeMatching,
+                         cx,
+                     )
+@@ -2080,7 +2159,7 @@
+                                             let focus_handle = focus_handle.clone();
+                                             move |_window, cx| {
+                                                 Tooltip::for_action_in(
+-                                                    "Search by Keystrokes",
++                                                    ui::localized("keys.record", "Search by Keystrokes"),
+                                                     &ToggleKeystrokeSearch,
+                                                     &focus_handle,
+                                                     cx,
+@@ -2098,7 +2177,7 @@
+                                         self.render_filter_dropdown(focus_handle, cx)
+                                     )
+                                     .child(
+-                                        Button::new("edit-in-json", "Edit in JSON")
++                                        Button::new("edit-in-json", ui::localized("keys.json", "Edit in JSON"))
+                                             .key_binding(
+                                                 ui::KeyBinding::for_action_in(&zed_actions::OpenKeymapFile, &focus_handle, cx)
+                                                     .map(|kb| kb.size(rems_from_px(10_f32))),
+@@ -2111,7 +2190,7 @@
+                                             })
+                                     )
+                                     .child(
+-                                        Button::new("create", "Create Keybinding")
++                                        Button::new("create", ui::localized("keys.create", "Create Keybinding"))
+                                             .style(ButtonStyle::Outlined)
+                                             .key_binding(
+                                                 ui::KeyBinding::for_action_in(&OpenCreateKeybindingModal, &focus_handle, cx)
+@@ -2149,7 +2228,7 @@
+                     .width_config(ColumnWidthConfig::redistributable(
+                         self.current_widths.clone(),
+                     ))
+-                    .header(vec!["", "Action", "Arguments", "Keystrokes", "Context", "Source"])
++                    .header(vec!["", ui::localized("keys.command", "Command"), ui::localized("keys.keystrokes", "Keybinding"), ui::localized("keys.context", "Context"), ui::localized("keys.source", "Source")])
+                     .uniform_list(
+                         "keymap-editor-table",
+                         row_count,
+@@ -2222,19 +2301,6 @@
+                                         |binding| ui::KeyBinding::from_keystrokes(binding.keystrokes.clone(), binding.source == KeybindSource::Vim).into_any_element()
+                                     );
+ 
+-                                    let action_arguments = match binding.action().arguments.clone()
+-                                    {
+-                                        Some(arguments) => arguments.into_any_element(),
+-                                        None => {
+-                                            if binding.action().has_schema {
+-                                                muted_styled_text(NO_ACTION_ARGUMENTS_TEXT, cx)
+-                                                    .into_any_element()
+-                                            } else {
+-                                                gpui::Empty.into_any_element()
+-                                            }
+-                                        }
+-                                    };
+-
+                                     let context = binding.context().cloned().map_or(
+                                         gpui::Empty.into_any_element(),
+                                         |context| {
+@@ -2262,14 +2328,16 @@
+ 
+                                     let source = binding
+                                         .keybind_source()
+-                                        .map(|source| source.name())
++                                        .map(|source| match source {
++                                            KeybindSource::User => ui::localized("keys.user", "User"),
++                                            _ => ui::localized("keys.default", "Default"),
++                                        })
+                                         .unwrap_or_default()
+                                         .into_any_element();
+ 
+                                     Some(vec![
+                                         icon.into_any_element(),
+                                         action,
+-                                        action_arguments,
+                                         keystrokes,
+                                         context,
+                                         source,
+@@ -2341,25 +2409,13 @@
+                                                     && !this.context_menu_deployed() &&
+                                                 !conflict.is_user_keybind_conflict()
+                                             }),
+-                                            |row, conflict| {
+-                                                let overriding_binding = this.keybindings.get(conflict.index);
+-                                                let context = overriding_binding.and_then(|binding| {
+-                                                    match conflict.override_source {
+-                                                        KeybindSource::User  => Some("your keymap"),
+-                                                        KeybindSource::Vim => Some("the vim keymap"),
+-                                                        KeybindSource::Base => Some("your base keymap"),
+-                                                        _ => {
+-                                                            log::error!("Unexpected override from the {} keymap", conflict.override_source.name());
+-                                                            None
+-                                                        }
+-                                                    }.map(|source| format!("This keybinding is overridden by the '{}' binding from {}.", binding.action().humanized_name, source))
+-                                                }).unwrap_or_else(|| "This binding is overridden.".to_string());
+-
++                                            |row, _conflict| {
++                                                let context = ui::localized("keys.overridden", "Overridden by another keybinding");
+                                                 row.tooltip(Tooltip::text(context))
+                                             },
+                                         )
+                                         .when(is_unbound_by_unbind, |row| {
+-                                            row.tooltip(Tooltip::text("This action is unbound"))
++                                            row.tooltip(Tooltip::text(ui::localized("keys.unassigned", "This action is unbound")))
+                                         }),
+                                 )
+                                 .border_2()
+@@ -2526,8 +2582,8 @@
+             .new(|cx| KeystrokeInput::new(editing_keybind.keystrokes().map(Vec::from), window, cx));
+ 
+         let context_editor: Entity<InputField> = cx.new(|cx| {
+-            let input = InputField::new(window, cx, "Keybinding Context")
+-                .label("Edit Context")
++            let input = InputField::new(window, cx, ui::localized("keys.context", "Keybinding Context"))
++                .label(ui::localized("keys.context", "Edit Context"))
+                 .label_size(LabelSize::Default);
+ 
+             if let Some(context) = editing_keybind
+@@ -2605,7 +2661,7 @@
+             (None, HashMap::default())
+         };
+ 
+-        let action_has_schema = editing_keybind.action().has_schema;
++        let action_has_schema = editing_keybind.action().has_schema && !cx.has_global::<PublishedCommands>();
+         let action_name_for_args = editing_keybind.action().name;
+         let action_args = editing_keybind
+             .action()
+@@ -2755,6 +2811,9 @@
+     }
+ 
+     fn validate_action_arguments(&self, cx: &App) -> anyhow::Result<Option<String>> {
++        if cx.has_global::<PublishedCommands>() {
++            return Ok(self.editing_keybind.action().arguments.as_ref().map(|args| args.text.to_string()));
++        }
+         let action_name = self.get_selected_action_name(cx)?;
+         let action_arguments = self
+             .action_arguments_editor
+@@ -2778,7 +2837,7 @@
+         let new_keystrokes = self
+             .keybind_editor
+             .read_with(cx, |editor, _| editor.keystrokes().to_vec());
+-        anyhow::ensure!(!new_keystrokes.is_empty(), "Keystrokes cannot be empty");
++        anyhow::ensure!(!new_keystrokes.is_empty(), ui::localized("keys.empty", "Keystrokes cannot be empty"));
+         Ok(new_keystrokes)
+     }
+ 
+@@ -2789,7 +2848,7 @@
+         let Some(context) = new_context.is_empty().not().then_some(new_context) else {
+             return Ok(None);
+         };
+-        gpui::KeyBindingContextPredicate::parse(&context).context("Failed to parse key context")?;
++        gpui::KeyBindingContextPredicate::parse(&context).context(ui::localized("keys.invalidContext", "Failed to parse key context"))?;
+ 
+         Ok(Some(context))
+     }
+@@ -2826,38 +2885,16 @@
+                 self.creating.not().then_some(self.editing_keybind_idx),
+             );
+ 
+-        conflicting_indices.map(|KeybindConflict {
+-            first_conflict_index,
+-            remaining_conflict_amount,
+-        }|
+-        {
+-            let conflicting_action_name = self
+-                .keymap_editor
+-                .read(cx)
+-                .keybindings
+-                .get(first_conflict_index)
+-                .map(|keybind| keybind.action().name);
+-
+-            let warning_message = match conflicting_action_name {
+-                Some(name) => {
+-                     if remaining_conflict_amount > 0 {
+-                        format!(
+-                            "Your keybind would conflict with the \"{}\" action and {} other bindings",
+-                            name, remaining_conflict_amount
+-                        )
+-                    } else {
+-                        format!("Your keybind would conflict with the \"{}\" action", name)
+-                    }
+-                }
+-                None => {
+-                    log::info!(
+-                        "Could not find action in keybindings with index {}",
+-                        first_conflict_index
+-                    );
+-                    "Your keybind would conflict with other actions".to_string()
+-                }
+-            };
+-
++        conflicting_indices.map(|conflict| {
++            let caption = ui::localized("keys.conflictWarning", "This shortcut conflicts with another binding. Save again to confirm.");
++            let first = self.keymap_editor.read(cx).keybindings.get(conflict.first_conflict_index);
++            let mut warning_message = caption.to_owned();
++            if let Some(first) = first {
++                warning_message.push_str(&format!(" ({})", first.action().humanized_name));
++            }
++            if conflict.remaining_conflict_amount > 0 {
++                warning_message.push_str(&format!(" +{}", conflict.remaining_conflict_amount));
++            }
+             let warning = InputError::warning(warning_message);
+             if self.error.as_ref().is_some_and(|old_error| *old_error == warning) {
+                 Ok(())
+@@ -2876,7 +2913,7 @@
+             .map_err(InputError::error)?;
+ 
+         let humanized_action_name: SharedString =
+-            command_palette::humanize_action_name(action_name).into();
++            self.editing_keybind.action().humanized_name.clone();
+ 
+         let action_information = ActionInformation::new(
+             action_name,
+@@ -2914,7 +2951,7 @@
+                                 fallback: keymap.table_interaction_state.read(cx).scroll_offset(),
+                             });
+                             let status_toast = StatusToast::new(
+-                                format!("Saved edits to the {} action.", humanized_action_name),
++                                format!("{} · {}", ui::localized("keys.saved", "Keybinding saved"), humanized_action_name),
+                                 cx,
+                                 move |this, _cx| {
+                                     this.icon(
+@@ -3108,7 +3145,7 @@
+                                 .gap_0p5()
+                                 .border_b_1()
+                                 .border_color(theme.border_variant)
+-                                .when(!self.creating, |this| {
++                                .when(!self.creating || cx.has_global::<PublishedCommands>(), |this| {
+                                     this.child(Label::new(
+                                         self.editing_keybind.action().humanized_name.clone(),
+                                     ))
+@@ -3124,7 +3161,7 @@
+                                     )
+                                 })
+                                 .when(self.creating, |this| {
+-                                    this.child(Label::new("Create Keybinding"))
++                                    this.child(Label::new(ui::localized("keys.create", "Create Keybinding")))
+                                 }),
+                         ),
+                     )
+@@ -3141,25 +3178,13 @@
+                                 .child(
+                                     v_flex()
+                                         .gap_1()
+-                                        .child(Label::new("Edit Keystroke"))
++                                        .child(Label::new(ui::localized("keys.keystrokes", "Edit Keystroke")))
+                                         .child(self.keybind_editor.clone())
+                                         .child(h_flex().gap_px().when(
+                                             matching_bindings_count > 0,
+                                             |this| {
+-                                                let label = format!(
+-                                                    "There {} {} {} with the same keystrokes.",
+-                                                    if matching_bindings_count == 1 {
+-                                                        "is"
+-                                                    } else {
+-                                                        "are"
+-                                                    },
+-                                                    matching_bindings_count,
+-                                                    if matching_bindings_count == 1 {
+-                                                        "binding"
+-                                                    } else {
+-                                                        "bindings"
+-                                                    }
+-                                                );
++                                                let label = ui::localized("keys.matching", "Matching keybindings: {count}")
++                                                    .replace("{count}", &matching_bindings_count.to_string());
+ 
+                                                 this.child(
+                                                     Label::new(label)
+@@ -3167,7 +3192,7 @@
+                                                         .color(Color::Muted),
+                                                 )
+                                                 .child(
+-                                                    Button::new("show_matching", "View")
++                                                    Button::new("show_matching", ui::localized("menu.view", "View"))
+                                                         .label_size(LabelSize::Small)
+                                                         .end_icon(
+                                                             Icon::new(IconName::ArrowUpRight)
+@@ -3208,10 +3233,10 @@
+                             h_flex()
+                                 .gap_1()
+                                 .child(
+-                                    Button::new("cancel", "Cancel")
++                                    Button::new("cancel", ui::localized("merge.cancel", "Cancel"))
+                                         .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                                 )
+-                                .child(Button::new("save-btn", "Save").on_click(cx.listener(
++                                .child(Button::new("save-btn", ui::localized("menu.save", "Save")).on_click(cx.listener(
+                                     |this, _event, _window, cx| {
+                                         this.save_or_display_error(cx);
+                                     },
+--- a/crates/keymap_editor/src/ui_components/keystroke_input.rs
++++ b/crates/keymap_editor/src/ui_components/keystroke_input.rs
+@@ -610,9 +610,9 @@
+                                     .map(|this| {
+                                         this.tooltip(Tooltip::for_action_title(
+                                             if self.search {
+-                                                "Stop Searching"
++                                                ui::localized("keys.stopSearch", "Stop Searching")
+                                             } else {
+-                                                "Stop Recording"
++                                                ui::localized("keys.stopRecord", "Stop Recording")
+                                             },
+                                             &StopRecording,
+                                         ))
+@@ -629,9 +629,9 @@
+                                     .map(|this| {
+                                         this.tooltip(Tooltip::for_action_title(
+                                             if self.search {
+-                                                "Start Searching"
++                                                ui::localized("keys.searchKeys", "Start Searching")
+                                             } else {
+-                                                "Start Recording"
++                                                ui::localized("keys.record", "Start Recording")
+                                             },
+                                             &StartRecording,
+                                         ))
+@@ -650,9 +650,9 @@
+                                 .shape(IconButtonShape::Square)
+                                 .tooltip(move |_, cx| {
+                                     Tooltip::with_meta(
+-                                        "Clear Keystrokes",
++                                        ui::localized("keys.clear", "Clear Keystrokes"),
+                                         Some(&ClearKeystrokes),
+-                                        "Hit it three times to execute",
++                                        ui::localized("keys.threeTimes", "Hit it three times to execute"),
+                                         cx,
+                                     )
+                                 })

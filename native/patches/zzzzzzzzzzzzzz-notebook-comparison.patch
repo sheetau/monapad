@@ -1,0 +1,409 @@
+--- a/crates/command_palette/src/command_palette.rs
++++ b/crates/command_palette/src/command_palette.rs
+@@ -36,9 +36,10 @@
+ actions!(command_palette, [RemoveSelected]);
+ 
+ /// Menu labels and parameterized actions supplied by the host for the current locale.
+-pub struct MenuCommands(pub fn() -> Vec<MenuCommand>);
++pub struct MenuCommands(pub fn(&Workspace, &App) -> Vec<MenuCommand>);
+ 
+ pub struct MenuCommand {
++    pub enabled: bool,
+     pub action: Box<dyn Action>,
+     pub label: String,
+     pub key: &'static str,
+@@ -115,9 +116,12 @@
+             return;
+         };
+ 
++        let menu = cx.try_global::<MenuCommands>()
++            .map(|menu| (menu.0)(workspace, cx))
++            .unwrap_or_default();
+         let entity = cx.weak_entity();
+         workspace.toggle_modal(window, cx, move |window, cx| {
+-            CommandPalette::new(previous_focus_handle, query, entity, window, cx)
++            CommandPalette::new(previous_focus_handle, query, entity, menu, window, cx)
+         });
+     }
+ 
+@@ -125,6 +129,7 @@
+         previous_focus_handle: FocusHandle,
+         query: &str,
+         entity: WeakEntity<Workspace>,
++        menu: Vec<MenuCommand>,
+         window: &mut Window,
+         cx: &mut Context<Self>,
+     ) -> Self {
+@@ -147,23 +152,25 @@
+             })
+             .collect();
+ 
+-        if let Some(menu) = cx.try_global::<MenuCommands>() {
+-            for entry in (menu.0)() {
+-                let name = humanize_action_name(entry.action.name());
+-                let label = format!("{} · {}", entry.label, name);
+-                if let Some(command) = commands.iter_mut().find(|c| c.action.partial_eq(&*entry.action)) {
+-                    command.label = Some(match command.label.take() {
+-                        Some(previous) => format!("{} / {}", entry.label, previous).into(),
+-                        None => label.into(),
+-                    });
+-                } else if commands.iter().any(|c| c.action.name() == entry.action.name()) {
+-                    commands.push(Command {
+-                        name: format!("{} [{}]", name, entry.key).into(),
+-                        label: Some(label.into()),
+-                        action: entry.action,
+-                        usage: None,
+-                    });
+-                }
++        for entry in menu {
++            if !entry.enabled {
++                commands.retain(|command| !command.action.partial_eq(&*entry.action));
++                continue;
++            }
++            let name = humanize_action_name(entry.action.name());
++            let label = format!("{} · {}", entry.label, name);
++            if let Some(command) = commands.iter_mut().find(|c| c.action.partial_eq(&*entry.action)) {
++                command.label = Some(match command.label.take() {
++                    Some(previous) => format!("{} / {}", entry.label, previous).into(),
++                    None => label.into(),
++                });
++            } else if commands.iter().any(|c| c.action.name() == entry.action.name()) {
++                commands.push(Command {
++                    name: format!("{} [{}]", name, entry.key).into(),
++                    label: Some(label.into()),
++                    action: entry.action,
++                    usage: None,
++                });
+             }
+         }
+ 
+--- a/crates/editor/src/editor.rs
++++ b/crates/editor/src/editor.rs
+@@ -3223,16 +3223,17 @@
+         &self.mode
+     }
+ 
++    /// The writable document behind a normal editor or either side of a full-file diff.
++    pub fn document_buffer(&self, cx: &App) -> Option<Entity<Buffer>> {
++        self.buffer.read(cx).as_singleton().or_else(|| {
++            let rhs = self.diff_hunk_action_target.as_ref()?.upgrade()?;
++            rhs.read(cx).buffer.read(cx).as_singleton()
++        })
++    }
++
+     fn document_top_padding(&self, cx: &App) -> Pixels {
+-        let Some(options) = cx.try_global::<EditorDisplayOptions>() else {
+-            return Pixels::ZERO;
+-        };
+-        // The left side of a single-file diff displays excerpts of the original.
+-        let is_document = self.buffer.read(cx).is_singleton()
+-            || self.diff_hunk_action_target.as_ref().and_then(|rhs| rhs.upgrade())
+-                .is_some_and(|rhs| rhs.read(cx).buffer.read(cx).is_singleton());
+-        if matches!(self.mode, EditorMode::Full { .. }) && is_document {
+-            options.document_top_padding
++        if matches!(self.mode, EditorMode::Full { .. }) && self.document_buffer(cx).is_some() {
++            cx.try_global::<EditorDisplayOptions>().map_or(Pixels::ZERO, |options| options.document_top_padding)
+         } else {
+             Pixels::ZERO
+         }
+--- a/crates/editor/src/element.rs
++++ b/crates/editor/src/element.rs
+@@ -2770,7 +2770,7 @@
+         &self,
+         gutter_hitbox: &Hitbox,
+         gutter_dimensions: GutterDimensions,
+-        em_width: Pixels,
++        _em_width: Pixels,
+         line_height: Pixels,
+         scroll_position: gpui::Point<ScrollOffset>,
+         start_row: DisplayRow,
+@@ -2784,16 +2784,6 @@
+ 
+         let editor_font_size = self.style.text.font_size.to_pixels(window.rem_size()) * 1.2;
+ 
+-        let max_line_number_length = self
+-            .editor
+-            .read(cx)
+-            .buffer()
+-            .read(cx)
+-            .snapshot(cx)
+-            .widest_line_number()
+-            .ilog10()
+-            + 1;
+-
+         let git_gutter_width = Self::gutter_strip_width(line_height, cx)
+             + gutter_dimensions
+                 .git_blame_entries_width
+@@ -2816,22 +2806,9 @@
+                 };
+ 
+                 let editor = self.editor.clone();
+-                let is_wide = max_line_number_length
+-                    >= EditorSettings::get_global(cx).gutter.min_line_number_digits as u32
+-                    && row_info
+-                        .buffer_row
+-                        .is_some_and(|row| (row + 1).ilog10() + 1 == max_line_number_length)
+-                    || gutter_dimensions.right_padding == px(0.);
+-
+-                let width = if is_wide {
+-                    available_width - px(5.)
+-                } else {
+-                    available_width + em_width - px(5.)
+-                };
+-
+-                // Fit the complete hit target inside this gutter cell at every zoom.
+-                let side = width.min(line_height - px(2.)).max(px(1.));
++                let side = (line_height - px(2.)).min(available_width).max(px(1.));
+                 let toggle = IconButton::new(("expand", ix), icon_name)
++                    .size(ui::ButtonSize::None)
+                     .icon_color(Color::Custom(cx.theme().colors().editor_line_number))
+                     .icon_size(IconSize::Custom(rems(editor_font_size.min(side) / window.rem_size())))
+                     .square_size(side)
+@@ -2847,10 +2824,10 @@
+                     .into_any_element();
+ 
+                 let position = point(
+-                    git_gutter_width + px(1.),
++                    git_gutter_width + (available_width - side) / 2.,
+                     line_height
+                         * (DisplayRow(start_row.0 + ix as u32).as_f64() - scroll_position.y) as f32
+-                        + px(1.),
++                        + (line_height - side) / 2.,
+                 );
+                 let origin = gutter_hitbox.origin + position;
+ 
+--- a/crates/workspace/src/pane.rs
++++ b/crates/workspace/src/pane.rs
+@@ -403,6 +403,7 @@
+     ),
+     focus_handle: FocusHandle,
+     items: Vec<Box<dyn ItemHandle>>,
++    presentations: HashMap<EntityId, Box<dyn ItemHandle>>,
+     activation_history: Vec<ActivationHistoryEntry>,
+     next_activation_timestamp: Arc<AtomicUsize>,
+     zoomed: bool,
+@@ -600,6 +601,7 @@
+             alternate_file_items: (None, None),
+             focus_handle,
+             items: Vec::new(),
++            presentations: HashMap::default(),
+             activation_history: Vec::new(),
+             next_activation_timestamp: next_timestamp.clone(),
+             was_focused: false,
+@@ -713,7 +715,7 @@
+             toolbar.focus_changed(true, window, cx);
+         });
+ 
+-        if let Some(active_item) = self.active_item() {
++        if let Some(active_item) = self.presented_item() {
+             if self.focus_handle.is_focused(window) {
+                 // Schedule a redraw next frame, so that the focus changes below take effect
+                 cx.on_next_frame(window, |_, _, cx| {
+@@ -1409,6 +1411,34 @@
+ 
+     pub fn active_item(&self) -> Option<Box<dyn ItemHandle>> {
+         self.items.get(self.active_item_index).cloned()
++    }
++
++    /// Temporary content for an existing tab. The document remains the workspace item
++    /// for serialization, save, close, pinning and transfers.
++    pub fn presented_item(&self) -> Option<Box<dyn ItemHandle>> {
++        let item = self.active_item()?;
++        Some(self.presentations.get(&item.item_id()).cloned().unwrap_or(item))
++    }
++
++    pub fn has_presentation(&self, id: EntityId) -> bool {
++        self.presentations.contains_key(&id)
++    }
++
++    pub fn set_presentation(&mut self, id: EntityId, view: Option<Box<dyn ItemHandle>>, window: &mut Window, cx: &mut Context<Self>) {
++        if !self.items.iter().any(|item| item.item_id() == id) {
++            return;
++        }
++        if let Some(view) = view {
++            self.presentations.insert(id, view);
++        } else {
++            self.presentations.remove(&id);
++        }
++        if self.active_item_id() == id {
++            self.update_toolbar(window, cx);
++            self.update_status_bar(window, cx);
++            self.focus_active_item(window, cx);
++        }
++        cx.notify();
+     }
+ 
+     fn active_item_id(&self) -> EntityId {
+@@ -2222,6 +2252,7 @@
+         }
+ 
+         let item = self.items.remove(item_index);
++        self.presentations.remove(&item.item_id());
+ 
+         cx.emit(Event::RemovedItem { item: item.clone() });
+         if self.items.is_empty() {
+@@ -2610,7 +2641,7 @@
+     }
+ 
+     pub fn focus_active_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+-        if let Some(active_item) = self.active_item() {
++        if let Some(active_item) = self.presented_item() {
+             let focus_handle = active_item.item_focus_handle(cx);
+             window.focus(&focus_handle, cx);
+         }
+@@ -2694,12 +2725,9 @@
+     }
+ 
+     fn update_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+-        let active_item = self
+-            .items
+-            .get(self.active_item_index)
+-            .map(|item| item.as_ref());
++        let active_item = self.presented_item();
+         self.toolbar.update(cx, |toolbar, cx| {
+-            toolbar.set_active_item(active_item, window, cx);
++            toolbar.set_active_item(active_item.as_deref(), window, cx);
+         });
+     }
+ 
+@@ -4693,7 +4721,7 @@
+                         div.on_drag_move::<ExternalPaths>(cx.listener(Self::handle_drag_move))
+                     })
+                     .map(|div| {
+-                        if let Some(item) = self.active_item() {
++                        if let Some(item) = self.presented_item() {
+                             div.id("pane_placeholder")
+                                 .v_flex()
+                                 .size_full()
+--- a/crates/workspace/src/persistence.rs
++++ b/crates/workspace/src/persistence.rs
+@@ -1557,7 +1557,12 @@
+         ret
+     }
+ 
+-    pub(crate) async fn save_workspace(&self, workspace: SerializedWorkspace) {
++    #[cfg(test)]
++    async fn save_workspace(&self, workspace: SerializedWorkspace) {
++        self.persist_workspace(workspace, false).await;
++    }
++
++    pub(crate) async fn persist_workspace(&self, workspace: SerializedWorkspace, shared_roots: bool) {
+         let paths = workspace.paths.serialize();
+         let identity_paths = workspace.identity_paths.map(|paths| paths.serialize());
+         let path_style = serialize_path_style(workspace.path_style);
+@@ -1661,11 +1666,13 @@
+                         WHERE
+                             workspace_id != ?1 AND
+                             paths IS ?2 AND
+-                            remote_connection_id IS ?3
++                            remote_connection_id IS ?3 AND
++                            (NOT ?4 OR session_id IS NULL)
+                     ))?((
+                         workspace.id,
+                         paths.paths.clone(),
+                         remote_connection_id,
++                        shared_roots,
+                     ))
+                     .context("clearing out old locations")?;
+                 }
+--- a/crates/workspace/src/status_bar.rs
++++ b/crates/workspace/src/status_bar.rs
+@@ -361,7 +361,7 @@
+     where
+         T: 'static + StatusItemView,
+     {
+-        let active_pane_item = self.active_pane.read(cx).active_item();
++        let active_pane_item = self.active_pane.read(cx).presented_item();
+         item.set_active_pane_item(active_pane_item.as_deref(), window, cx);
+ 
+         self.left_items.push(Box::new(item));
+@@ -383,7 +383,7 @@
+     ) where
+         T: 'static + StatusItemView,
+     {
+-        let active_pane_item = self.active_pane.read(cx).active_item();
++        let active_pane_item = self.active_pane.read(cx).presented_item();
+         item.set_active_pane_item(active_pane_item.as_deref(), window, cx);
+ 
+         self.right_items.push(Box::new(item));
+@@ -404,7 +404,7 @@
+     }
+ 
+     fn update_active_pane_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+-        let active_pane_item = self.active_pane.read(cx).active_item();
++        let active_pane_item = self.active_pane.read(cx).presented_item();
+         for item in self.left_items.iter().chain(&self.right_items) {
+             item.set_active_pane_item(active_pane_item.as_deref(), window, cx);
+         }
+--- a/crates/workspace/src/workspace.rs
++++ b/crates/workspace/src/workspace.rs
+@@ -3942,18 +3942,18 @@
+             // if the workspace will be reachable again, either via session
+             // restore or by reopening its folder paths. Otherwise prompt, so
+             // we don't orphan the buffers.
+-            let allow_hot_exit_serialization = close_intent == CloseIntent::Quit
+-                || save_last_workspace
+-                || this
+-                    .read_with(cx, |workspace, cx| {
+-                        workspace
+-                            .project
+-                            .read(cx)
+-                            .visible_worktrees(cx)
+-                            .next()
+-                            .is_some()
+-                    })
+-                    .unwrap_or(false);
++            let allow_hot_exit_serialization = this.read_with(cx, |workspace, cx| {
++                if cx.has_global::<EditorFrame>() {
++                    // All notebooks share the Notes worktree. Its presence alone
++                    // does not make a closed window reachable at next startup.
++                    let restore = WorkspaceSettings::get_global(cx).restore_on_startup;
++                    matches!(restore, RestoreOnStartupBehavior::LastSession | RestoreOnStartupBehavior::LastWorkspace)
++                        && (save_last_workspace || close_intent == CloseIntent::Quit)
++                } else {
++                    close_intent == CloseIntent::Quit || save_last_workspace
++                        || workspace.project.read(cx).visible_worktrees(cx).next().is_some()
++                }
++            }).unwrap_or(false);
+             let save_result = this
+                 .update_in(cx, |this, window, cx| {
+                     this.save_all_internal(
+@@ -8133,6 +8133,8 @@
+                 let recent_navigation_history = self.persisted_recent_navigation_history.clone();
+                 let path_style = self.path_style(cx);
+ 
++                // Notebook windows share the Notes root but own separate tab histories.
++                let shared_roots = cx.has_global::<EditorFrame>();
+                 let serialized_workspace = SerializedWorkspace {
+                     id: database_id,
+                     location,
+@@ -8160,7 +8162,7 @@
+                             .await
+                             .log_err();
+                     }
+-                    db.save_workspace(serialized_workspace).await;
++                    db.persist_workspace(serialized_workspace, shared_roots).await;
+                 })
+             }
+             WorkspaceLocation::None => {
+@@ -10943,7 +10945,7 @@
+     keeps_saved_state_while_restoring: bool,
+     cx: &mut App,
+ ) -> impl Future<Output = anyhow::Result<WindowHandle<MultiWorkspace>>> + use<> {
+-    if saved.paths.is_empty() {
++    if saved.paths.is_empty() || cx.has_global::<EditorFrame>() {
+         open_workspace_by_id(
+             saved.workspace_id,
+             app_state,
+@@ -11800,6 +11802,11 @@
+             .workspace_for_id(workspace_id)
+             .with_context(|| format!("Workspace {workspace_id:?} not found"))?;
+ 
++        // Restoring a notebook by ID must still recreate its visible worktrees.
++        for path in serialized_workspace.paths.ordered_paths() {
++            cx.update(|cx| Workspace::project_path_for_path(project_handle.clone(), path, true, cx))
++                .await?;
++        }
+         let centered_layout = serialized_workspace.centered_layout;
+ 
+         let (window, workspace) = if let Some(window) = requesting_window {

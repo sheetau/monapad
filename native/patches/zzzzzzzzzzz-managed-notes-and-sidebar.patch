@@ -1,0 +1,292 @@
+--- a/crates/workspace/src/item.rs
++++ b/crates/workspace/src/item.rs
+@@ -476,7 +476,13 @@
+ }
+ 
+ /// An embedding application can choose a different save policy for managed documents.
+-pub struct ItemAutosave(pub fn(&dyn ItemHandle, &App) -> Option<AutosaveSetting>);
++pub enum ManagedAutosave {
++    /// A newly named document which should have no disk entry until it has content.
++    PendingEmpty,
++    Save(AutosaveSetting),
++}
++
++pub struct ItemAutosave(pub fn(&dyn ItemHandle, &App) -> Option<ManagedAutosave>);
+ impl gpui::Global for ItemAutosave {}
+ 
+ pub trait ItemHandle: 'static + Send {
+@@ -574,6 +580,7 @@
+     fn show_toolbar(&self, cx: &App) -> bool;
+     fn pixel_position_of_cursor(&self, cx: &App) -> Option<Point<Pixels>>;
+     fn downgrade_item(&self) -> Box<dyn WeakItemHandle>;
++    fn managed_autosave(&self, cx: &App) -> Option<ManagedAutosave>;
+     fn autosave_setting(&self, cx: &App) -> AutosaveSetting;
+     fn workspace_settings<'a>(&self, cx: &'a App) -> &'a WorkspaceSettings;
+     fn preserve_preview(&self, cx: &App) -> bool;
+@@ -592,8 +599,9 @@
+         cx: &mut App,
+     ) -> Vec<(SharedString, Box<dyn Action>)>;
+     fn can_autosave(&self, cx: &App) -> bool {
+-        let is_deleted = self.project_entry_ids(cx).is_empty();
+-        self.is_dirty(cx) && !self.has_conflict(cx) && self.can_save(cx) && !is_deleted
++        self.is_dirty(cx) && !self.has_conflict(cx) && self.can_save(cx)
++            && (!self.project_entry_ids(cx).is_empty()
++                || (!self.has_deleted_file(cx) && matches!(self.managed_autosave(cx), Some(ManagedAutosave::Save(_)))))
+     }
+ }
+ 
+@@ -677,10 +685,16 @@
+         <T as Item>::active_project_path(self.read(cx), cx)
+     }
+ 
++    fn managed_autosave(&self, cx: &App) -> Option<ManagedAutosave> {
++        cx.try_global::<ItemAutosave>().and_then(|policy| (policy.0)(self, cx))
++    }
++
+     fn autosave_setting(&self, cx: &App) -> AutosaveSetting {
+-        cx.try_global::<ItemAutosave>()
+-            .and_then(|policy| (policy.0)(self, cx))
+-            .unwrap_or_else(|| self.workspace_settings(cx).autosave)
++        match self.managed_autosave(cx) {
++            Some(ManagedAutosave::PendingEmpty) => AutosaveSetting::Off,
++            Some(ManagedAutosave::Save(setting)) => setting,
++            None => self.workspace_settings(cx).autosave,
++        }
+     }
+ 
+     fn workspace_settings<'a>(&self, cx: &'a App) -> &'a WorkspaceSettings {
+--- a/crates/workspace/src/pane.rs
++++ b/crates/workspace/src/pane.rs
+@@ -2008,11 +2008,23 @@
+             return Task::ready(Ok(()));
+         };
+         cx.spawn_in(window, async move |pane, cx| {
++            // A bulk discard choice for ordinary drafts must not discard managed notes.
++            if save_intent == SaveIntent::Close && items_to_close.len() > 1 {
++                for item in &items_to_close {
++                    if cx.update(|_, cx| item.is_dirty(cx) && item.managed_autosave(cx).is_some() && !item.has_conflict(cx))? {
++                        let Some(pane) = pane.upgrade() else { return Ok(()) };
++                        if !Self::save_item(project.clone(), pane, item.as_ref(), SaveIntent::Close, cx).await? {
++                            return Ok(());
++                        }
++                    }
++                }
++            }
+             let dirty_items = workspace.update(cx, |workspace, cx| {
+                 items_to_close
+                     .iter()
+                     .filter(|item| {
+-                        item.is_dirty(cx) && !Self::skip_save_on_close(item.as_ref(), workspace, cx)
++                        item.is_dirty(cx) && !matches!(item.managed_autosave(cx), Some(crate::item::ManagedAutosave::PendingEmpty))
++                            && !Self::skip_save_on_close(item.as_ref(), workspace, cx)
+                     })
+                     .map(|item| item.boxed_clone())
+                     .collect::<Vec<_>>()
+@@ -2279,6 +2291,11 @@
+ 
+         const DELETED_MESSAGE: &str = "This file has been deleted on disk since you started editing it. Do you want to recreate it?";
+ 
++        if save_intent != SaveIntent::SaveAs && cx.update(|_, cx| {
++            matches!(item.managed_autosave(cx), Some(crate::item::ManagedAutosave::PendingEmpty))
++        })? {
++            return Ok(true);
++        }
+         let path_style = project.read_with(cx, |project, cx| project.path_style(cx));
+         if save_intent == SaveIntent::Skip {
+             preserve_discarded_item(item, &project, &pane, cx).await?;
+--- a/crates/workspace/src/workspace.rs
++++ b/crates/workspace/src/workspace.rs
+@@ -4098,6 +4098,18 @@
+         let project = self.project.clone();
+         cx.spawn_in(window, async move |workspace, cx| {
+             let dirty_items = if save_intent == SaveIntent::Close && !dirty_items.is_empty() {
++                // Save notebook content before hot-exit serialization or the aggregate prompt.
++                let mut ordinary_items = Vec::new();
++                for (pane, item) in dirty_items {
++                    if cx.update(|_, cx| item.managed_autosave(cx).is_some() && !item.has_conflict(cx))? {
++                        if !Pane::save_item(project.clone(), pane, item.as_ref(), SaveIntent::Close, cx).await? {
++                            return Ok(false);
++                        }
++                    } else {
++                        ordinary_items.push((pane, item));
++                    }
++                }
++                let dirty_items = ordinary_items;
+                 let mut serialize_tasks = Vec::new();
+                 let mut remaining_dirty_items = Vec::new();
+                 if allow_hot_exit_serialization {
+@@ -9142,7 +9154,7 @@
+             let min_size = panel.min_size(window, cx);
+             if position == DockPosition::Left && cx.has_global::<EditorFrame>() {
+                 let width = size_state.and_then(|s| s.size).unwrap_or_else(|| panel.default_size(window,cx));
+-                container = container.flex_none().min_w_0().w(width.clamp(px(200.),px(300.)) * fraction);
++                container = container.flex_none().min_w_0().w((width.clamp(px(200.), px(300.)) + cx.global::<EditorFrame>().gap) * fraction);
+             } else if position.axis() == Axis::Horizontal {
+                 let use_flexible = panel.has_flexible_size(window, cx);
+                 let flex_grow = if use_flexible {
+@@ -9347,8 +9359,8 @@
+             .map(|region| {
+                 let content = self.center.render(self.zoomed.as_ref(), self.maximized_pane.as_ref(), render_cx, window, cx).into_any_element();
+                 if let Some(frame) = cx.try_global::<EditorFrame>() {
+-                    let sidebar_open = self.dock_at_position(DockPosition::Left).read(cx).is_open();
+-                    region.min_w_0().min_h_0().pl(if sidebar_open { frame.gap } else { frame.inset })
++                    let reveal = self.dock_at_position(DockPosition::Left).read(cx).reveal_fraction(window);
++                    region.min_w_0().min_h_0().pl(frame.inset * (1. - reveal))
+                         .pr(frame.inset)
+ 
+                         .when(!self.status_bar_visible(cx), |region| region.pb(frame.inset))
+--- a/crates/workspace/src/dock.rs
++++ b/crates/workspace/src/dock.rs
+@@ -1355,6 +1355,7 @@
+                 .when(fraction < 1., |el| {
+                     let width = self.stored_panel_size_state(entry.panel.as_ref())
+                         .and_then(|s| s.size).unwrap_or_else(|| entry.panel.default_size(window, cx));
++                    let width = width + cx.try_global::<crate::EditorFrame>().map_or(px(0.), |frame| frame.gap);
+                     el.relative().min_w(width).left(-width * (1. - fraction))
+                 })
+                 .key_context(dispatch_context)
+--- a/crates/project_panel/src/project_panel.rs
++++ b/crates/project_panel/src/project_panel.rs
+@@ -148,6 +148,8 @@
+     pub row_height: Pixels,
+     pub row_radius: Pixels,
+     pub row_padding: Pixels,
++    pub protect_filename: fn(&Path) -> bool,
++    pub duplicate_managed_file: fn() -> Box<dyn gpui::Action>,
+     pub menu: fn(ContextMenu, &Path, &App) -> ContextMenu,
+ }
+ impl gpui::Global for EntryCustomization {}
+@@ -831,7 +833,18 @@
+             )
+             .detach();
+ 
+-            let filename_editor = cx.new(|cx| Editor::single_line(window, cx));
++            let filename_editor = cx.new(|cx| {
++                let mut editor = Editor::single_line(window, cx);
++                if let Some(host) = cx.try_global::<EntryCustomization>()
++                    && let LabelSize::Custom(size) = host.label_size
++                {
++                    editor.set_text_style_refinement(gpui::TextStyleRefinement {
++                        font_size: Some(size.into()),
++                        ..Default::default()
++                    });
++                }
++                editor
++            });
+ 
+             cx.subscribe_in(
+                 &filename_editor,
+@@ -1210,6 +1223,8 @@
+ 
+             let has_pasteable_content = self.has_pasteable_content(cx);
+             let selected_path = worktree.absolutize(&entry.path);
++            let protected = !is_dir && cx.try_global::<EntryCustomization>()
++                .is_some_and(|host| (host.protect_filename)(&selected_path));
+             let context_menu = ContextMenu::build(window, cx, |menu, _, cx| {
+                 let menu = match cx.try_global::<EntryCustomization>() {
+                     Some(custom) => (custom.menu)(menu, &selected_path, cx),
+@@ -1263,7 +1278,7 @@
+                             .separator()
+                             .action("Cut", Box::new(Cut))
+                             .action("Copy", Box::new(Copy))
+-                            .action("Duplicate", Box::new(Duplicate))
++                            .when(!protected, |menu| menu.action("Duplicate", Box::new(Duplicate)))
+                             .action_disabled_when(!has_pasteable_content, "Paste", Box::new(Paste))
+                             .when(!is_collab, |menu| {
+                                 let can_undo = self.undo_manager.can_undo();
+@@ -1310,7 +1325,7 @@
+                                     })
+                             })
+                             .when(!should_hide_rename, |menu| {
+-                                menu.separator().action("Rename", Box::new(Rename))
++                                menu.separator().action_disabled_when(protected, "Rename", Box::new(Rename))
+                             })
+                             .when(!is_root && !is_collab, |menu| {
+                                 menu.action("Trash", Box::new(Trash { skip_prompt: false }))
+@@ -2618,6 +2633,11 @@
+         {
+             let sub_entry_id = self.unflatten_entry_id(entry_id);
+             if let Some(entry) = worktree.read(cx).entry_for_id(sub_entry_id) {
++                if entry.kind.is_file() && cx.try_global::<EntryCustomization>()
++                    .is_some_and(|host| (host.protect_filename)(&worktree.read(cx).absolutize(&entry.path)))
++                {
++                    return;
++                }
+                 #[cfg(target_os = "windows")]
+                 if Some(entry) == worktree.read(cx).root_entry() {
+                     return;
+@@ -4059,6 +4079,15 @@
+             return;
+         }
+ 
++        if entries.len() == 1
++            && let Some((tree, entry)) = self.selected_sub_entry(cx)
++            && entry.kind.is_file()
++            && let Some(host) = cx.try_global::<EntryCustomization>()
++            && (host.protect_filename)(&tree.read(cx).absolutize(&entry.path))
++        {
++            window.dispatch_action((host.duplicate_managed_file)(), cx);
++            return;
++        }
+         self.transfer_entries(entries, EntryTransferOperation::Copy, window, cx);
+     }
+ 
+--- a/crates/ui/src/components/context_menu.rs
++++ b/crates/ui/src/components/context_menu.rs
+@@ -1,6 +1,6 @@
+ use crate::{
+     ButtonCommon, ButtonStyle, IconButtonShape, KeyBinding, List, ListItem, ListItemSpacing,
+-    ListSubHeader, Tooltip,
++    ListSubHeader, Tooltip, ScrollAxes, Scrollbars, WithScrollbar,
+     prelude::*,
+     utils::{RetainedFocusExt as _, WithRemSize},
+ };
+@@ -1597,7 +1597,7 @@
+         // focus, so we mark the selected item unconditionally here.
+         let is_active_descendant = |selectable: bool| selectable && Some(ix) == self.selected_index;
+         match item {
+-            ContextMenuItem::Separator => div().my(px(4.)).w_full().h_px().bg(cx.theme().colors().border_variant).into_any_element(),
++            ContextMenuItem::Separator => div().flex_none().my(px(4.)).w_full().h_px().bg(cx.theme().colors().border_variant).into_any_element(),
+             ContextMenuItem::EmbeddedView(view) => view.clone().into_any_element(),
+             ContextMenuItem::Header(header) => ListSubHeader::new(header.clone())
+                 .inset(true)
+@@ -2445,7 +2445,7 @@
+                         .when(self.fixed_width.is_none(), |this| {
+                             this.min_w(CONTEXT_MENU_MIN_WIDTH).flex_1()
+                         })
+-                        .overflow_y_scroll()
++                        .relative().overflow_hidden()
+                         .track_focus(&self.focus_handle(cx))
+                         .key_context(self.key_context.as_ref())
+                         .on_action(cx.listener(ContextMenu::select_first))
+@@ -2529,19 +2529,18 @@
+                                 .iter()
+                                 .enumerate()
+                                 .map(|(ix, item)| self.render_menu_item(ix, item, window, cx));
+-                            if only_embedded_views {
+-                                this.children(items)
++                            let content = if only_embedded_views {
++                                v_flex().children(items)
+                             } else {
+-                                this.child(
+-                                    List::new()
+-                                        .children(items)
+-                                        .into_div(cx)
+-                                        .id("menu-items")
+-                                        .min_h_0()
+-                                        .overflow_y_scroll()
+-                                        .track_scroll(&self.scroll),
+-                                )
+-                            }
++                                List::new().children(items).into_div(cx)
++                            };
++                            this.child(
++                                content.id("menu-items").min_h_0().overflow_y_scroll()
++                                    .track_scroll(&self.scroll),
++                            ).custom_scrollbars(
++                                Scrollbars::new(ScrollAxes::Vertical).tracked_scroll_handle(&self.scroll),
++                                window, cx,
++                            )
+                         }),
+                 )
+         };

@@ -1,0 +1,50 @@
+--- a/crates/workspace/src/dock.rs
++++ b/crates/workspace/src/dock.rs
+@@ -1547,6 +1547,7 @@
+                             // Include active state in element ID to invalidate the cached
+                             // tooltip when panel state changes (e.g., via keyboard shortcut)
+                             let button = IconButton::new((name, is_active_button as u64), icon)
++                                .square_size(px(20.))
+                                 .icon_size(IconSize::Small)
+                                 .toggle_state(is_active_button)
+                                 .tab_index(0isize)
+--- a/crates/workspace/src/status_bar.rs
++++ b/crates/workspace/src/status_bar.rs
+@@ -194,7 +194,7 @@
+         cx: &mut Context<Self>,
+     ) -> impl IntoElement {
+         h_flex()
+-            .gap_1()
++            .when(!cx.has_global::<crate::EditorFrame>(), |bar| bar.gap_1())
+             .min_w_0()
+             .overflow_x_hidden()
+             .when(
+@@ -213,7 +213,7 @@
+     ) -> impl IntoElement {
+         h_flex()
+             .flex_shrink_0()
+-            .gap_1()
++            .when(!cx.has_global::<crate::EditorFrame>(), |bar| bar.gap_1())
+             .overflow_x_hidden()
+             .children(
+                 self.right_items
+@@ -259,6 +259,7 @@
+                         IconName::ThreadsSidebarLeftClosed
+                     },
+                 )
++                .square_size(px(20.))
+                 .icon_size(IconSize::Small)
+                 .tab_index(0isize)
+                 .aria_label("Open threads sidebar")
+--- a/crates/workspace/src/workspace.rs
++++ b/crates/workspace/src/workspace.rs
+@@ -10647,7 +10647,8 @@
+                     )
+                     .when(self.status_bar_visible(cx), |parent| {
+                         if let Some(frame) = cx.try_global::<EditorFrame>() {
+-                            parent.child(div().w_full().flex_none().px(frame.inset).pt(frame.gap).pb(frame.inset)
++                            parent.child(div().w_full().flex_none().bg(cx.theme().colors().status_bar_background)
++                                .px(frame.inset).pt(frame.gap).pb(frame.inset)
+                                 .child(self.status_bar.clone()))
+                         } else { parent.child(self.status_bar.clone()) }
+                     })

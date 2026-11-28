@@ -1,0 +1,103 @@
+--- a/crates/ui/src/components/context_menu.rs
++++ b/crates/ui/src/components/context_menu.rs
+@@ -7,7 +7,7 @@
+ use gpui::{
+     Action, Anchor, AnchoredPositionMode, AnyElement, AnyView, App, Bounds, DismissEvent, Entity,
+     EventEmitter, FocusHandle, Focusable, HoverListenerMode, MouseButton, MouseDownEvent,
+-    MouseUpEvent, Pixels, Point, Role, Size, Subscription, TaskExt, WeakEntity, anchored, canvas,
++    MouseUpEvent, Pixels, Point, Role, ScrollHandle, Size, Subscription, TaskExt, WeakEntity, anchored, canvas,
+     deferred, point, prelude::*, px, relative,
+ };
+ use menu::{SelectChild, SelectFirst, SelectLast, SelectNext, SelectParent, SelectPrevious};
+@@ -283,6 +283,7 @@
+     focus_handle: FocusHandle,
+     action_context: Option<FocusHandle>,
+     selected_index: Option<usize>,
++    scroll: ScrollHandle,
+     delayed: bool,
+     clicked: bool,
+     end_slot_action: Option<Box<dyn Action>>,
+@@ -421,6 +422,7 @@
+                     focus_handle,
+                     action_context: None,
+                     selected_index: None,
++                    scroll: ScrollHandle::new(),
+                     delayed: false,
+                     clicked: false,
+                     end_slot_action: None,
+@@ -464,6 +466,7 @@
+                 focus_handle: self.focus_handle.clone(),
+                 action_context: None,
+                 selected_index: None,
++                scroll: ScrollHandle::new(),
+                 delayed: false,
+                 clicked: false,
+                 end_slot_action: None,
+@@ -1331,6 +1334,7 @@
+         let item = self.items.get(ix)?;
+         if item.is_selectable() {
+             self.selected_index = Some(ix);
++            self.scroll.scroll_to_item(ix);
+             match item {
+                 ContextMenuItem::Entry(entry) => {
+                     if let Some(callback) = &entry.documentation_aside {
+@@ -1394,6 +1398,7 @@
+                 focus_handle,
+                 action_context: None,
+                 selected_index: None,
++                scroll: ScrollHandle::new(),
+                 delayed: false,
+                 clicked: false,
+                 end_slot_action: None,
+@@ -2279,6 +2284,7 @@
+             focus_handle,
+             action_context: None,
+             selected_index: None,
++            scroll: ScrollHandle::new(),
+             delayed: false,
+             clicked: false,
+             end_slot_action: None,
+@@ -2483,7 +2489,15 @@
+                             if only_embedded_views {
+                                 this.children(items)
+                             } else {
+-                                this.child(List::new().children(items))
++                                this.child(
++                                    List::new()
++                                        .children(items)
++                                        .into_div(cx)
++                                        .id("menu-items")
++                                        .min_h_0()
++                                        .overflow_y_scroll()
++                                        .track_scroll(&self.scroll),
++                                )
+                             }
+                         }),
+                 )
+--- a/crates/ui/src/components/list/list.rs
++++ b/crates/ui/src/components/list/list.rs
+@@ -75,8 +75,9 @@
+     }
+ }
+ 
+-impl RenderOnce for List {
+-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
++impl List {
++    /// The list container, for hosts that attach scrolling to individual rows.
++    pub(crate) fn into_div(self, cx: &App) -> gpui::Div {
+         v_flex()
+             .w_full()
+             .py(DynamicSpacing::Base04.rems(cx))
+@@ -91,6 +92,12 @@
+                     EmptyMessage::Element(element) => this.child(element),
+                 },
+             })
++    }
++}
++
++impl RenderOnce for List {
++    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
++        self.into_div(cx)
+     }
+ }
+ 

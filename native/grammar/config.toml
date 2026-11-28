@@ -1,0 +1,7 @@
+name = "Monapad"
+grammar = "monapad"
+path_suffixes = ["txt", "text", "log", "monapad"]
+line_comments = ["-# "]
+autoclose_before = ""
+brackets = []
+auto_indent_on_paste = false

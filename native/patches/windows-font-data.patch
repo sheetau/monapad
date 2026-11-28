@@ -1,0 +1,54 @@
+--- a/crates/gpui_windows/src/direct_write.rs
++++ b/crates/gpui_windows/src/direct_write.rs
+@@ -23,6 +23,10 @@
+ 
+ use crate::*;
+ use gpui::*;
++
++// DirectWrite retains this owner for the lifetime of the font file reference.
++#[implement()]
++struct FontData(Cow<'static, [u8]>);
+ 
+ #[derive(Debug)]
+ struct FontInfo {
+@@ -251,29 +255,17 @@
+         fonts: Vec<Cow<'static, [u8]>>,
+     ) -> Result<()> {
+         for font_data in fonts {
+-            match font_data {
+-                Cow::Borrowed(data) => unsafe {
+-                    let font_file = components
+-                        .in_memory_loader
+-                        .CreateInMemoryFontFileReference(
+-                            &components.factory,
+-                            data.as_ptr().cast(),
+-                            data.len() as _,
+-                            None,
+-                        )?;
+-                    components.builder.AddFontFile(&font_file)?;
+-                },
+-                Cow::Owned(data) => unsafe {
+-                    let font_file = components
+-                        .in_memory_loader
+-                        .CreateInMemoryFontFileReference(
+-                            &components.factory,
+-                            data.as_ptr().cast(),
+-                            data.len() as _,
+-                            None,
+-                        )?;
+-                    components.builder.AddFontFile(&font_file)?;
+-                },
++            let owner = FontData(font_data);
++            let data = owner.0.as_ptr();
++            let size = u32::try_from(owner.0.len())?;
++            // Both borrowed static bytes and owned Vec allocations keep their address
++            // when the Cow moves into the COM object.
++            let owner: IUnknown = owner.into();
++            unsafe {
++                let font_file = components.in_memory_loader.CreateInMemoryFontFileReference(
++                    &components.factory, data.cast(), size, &owner,
++                )?;
++                components.builder.AddFontFile(&font_file)?;
+             }
+         }
+         let set = unsafe { components.builder.CreateFontSet()? };

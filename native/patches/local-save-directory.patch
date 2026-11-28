@@ -1,0 +1,54 @@
+--- a/crates/workspace/src/workspace.rs
++++ b/crates/workspace/src/workspace.rs
+@@ -1403,6 +1403,10 @@
+ 
+ impl Global for GlobalAppState {}
+ 
++/// Optional initial directory for a local Save As dialog.
++pub struct LocalSaveDirectory(pub fn(&App) -> PathBuf);
++impl Global for LocalSaveDirectory {}
++
+ /// Tracks worktree creation progress for the workspace.
+ /// Read by the title bar to show a loading indicator on the worktree button.
+ #[derive(Default)]
+@@ -3602,6 +3606,13 @@
+         }
+     }
+ 
++    pub fn local_save_directory(&self, cx: &App) -> Option<PathBuf> {
++        if !self.project.read(cx).is_local() {
++            return None;
++        }
++        cx.try_global::<LocalSaveDirectory>().map(|policy| (policy.0)(cx))
++    }
++
+     pub fn prompt_for_new_path(
+         &mut self,
+         lister: DirectoryLister,
+@@ -3622,6 +3633,9 @@
+         let (tx, rx) = oneshot::channel();
+         cx.spawn_in(window, async move |workspace, cx| {
+             let abs_path = workspace.update(cx, |workspace, cx| {
++                if let Some(directory) = workspace.local_save_directory(cx) {
++                    return cx.prompt_for_new_path(&directory, suggested_name.as_deref());
++                }
+                 let relative_to = workspace
+                     .most_recent_active_path(cx)
+                     .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+--- a/crates/open_path_prompt/src/open_path_prompt.rs
++++ b/crates/open_path_prompt/src/open_path_prompt.rs
+@@ -302,8 +302,13 @@
+         window: &mut Window,
+         cx: &mut Context<Workspace>,
+     ) {
++        let save_directory = match delegate.directory_state {
++            DirectoryState::None { create: true } => workspace.local_save_directory(cx),
++            _ => None,
++        };
+         workspace.toggle_modal(window, cx, |window, cx| {
+-            let mut query = delegate.lister.default_query(cx);
++            let mut query = save_directory.map(|directory| directory.join("").to_string_lossy().into_owned())
++                .unwrap_or_else(|| delegate.lister.default_query(cx));
+             let picker = Picker::uniform_list(delegate.show_hidden(), window, cx);
+             if let Some(suggested_name) = suggested_name {
+                 query.push_str(&suggested_name);

@@ -1,0 +1,41 @@
+--- a/crates/gpui_windows/src/events.rs
++++ b/crates/gpui_windows/src/events.rs
+@@ -1008,6 +1008,10 @@
+         } else {
+             None
+         };
++
++        if drag_area.is_some_and(|hit| matches!(hit as u32, HTCLOSE | HTMINBUTTON | HTMAXBUTTON)) {
++            return drag_area;
++        }
+ 
+         if !self.hide_title_bar {
+             // If the OS draws the title bar, we don't need to handle hit test messages.
+--- a/crates/editor/src/element.rs
++++ b/crates/editor/src/element.rs
+@@ -2829,10 +2829,12 @@
+                     available_width + em_width - px(5.)
+                 };
+ 
++                // Fit the complete hit target inside this gutter cell at every zoom.
++                let side = width.min(line_height - px(2.)).max(px(1.));
+                 let toggle = IconButton::new(("expand", ix), icon_name)
+                     .icon_color(Color::Custom(cx.theme().colors().editor_line_number))
+-                    .icon_size(IconSize::Custom(rems(editor_font_size / window.rem_size())))
+-                    .width(width)
++                    .icon_size(IconSize::Custom(rems(editor_font_size.min(side) / window.rem_size())))
++                    .square_size(side)
+                     .on_click(move |_, window, cx| {
+                         editor.update(cx, |editor, cx| {
+                             editor.expand_excerpt(start_anchor, direction, window, cx);
+--- a/crates/ui/src/components/button/icon_button.rs
++++ b/crates/ui/src/components/button/icon_button.rs
+@@ -35,7 +35,7 @@
+     pub fn new(id: impl Into<ElementId>, icon: IconName) -> Self {
+         let mut this = Self {
+             base: ButtonLike::new(id),
+-            shape: IconButtonShape::Wide,
++            shape: IconButtonShape::Square,
+             icon,
+             icon_size: IconSize::default(),
+             square_size: None,

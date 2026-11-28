@@ -1,0 +1,139 @@
+--- a/crates/workspace/src/item.rs
++++ b/crates/workspace/src/item.rs
+@@ -481,6 +481,9 @@
+     PendingEmpty,
+     Save(AutosaveSetting),
+ }
++
++pub struct PrepareCloseBuffers(pub fn(&mut Workspace, &mut Window, &mut Context<Workspace>) -> Vec<EntityId>);
++impl gpui::Global for PrepareCloseBuffers {}
+ 
+ pub struct ItemAutosave(pub fn(&dyn ItemHandle, &App) -> Option<ManagedAutosave>);
+ impl gpui::Global for ItemAutosave {}
+--- a/crates/workspace/src/workspace.rs
++++ b/crates/workspace/src/workspace.rs
+@@ -722,6 +722,8 @@
+ pub enum CloseIntent {
+     /// Quit the program entirely.
+     Quit,
++    /// Quit a window omitted by the single-window restore preference.
++    QuitWithoutRestore,
+     /// Close a window.
+     CloseWindow,
+     /// Replace the workspace in an existing window.
+@@ -3995,7 +3997,7 @@
+ 
+             // If we're not quitting, but closing, we remove the workspace from
+             // the current session.
+-            if close_intent != CloseIntent::Quit
++            if !matches!(close_intent, CloseIntent::Quit | CloseIntent::QuitWithoutRestore)
+                 && !save_last_workspace
+                 && save_result.as_ref().is_ok_and(|&res| res)
+             {
+@@ -4109,12 +4111,19 @@
+         if self.project.read(cx).is_disconnected(cx) {
+             return Task::ready(Ok(true));
+         }
++        let shared_views = if save_intent == SaveIntent::Close
++            && let Some(prepare) = cx.try_global::<item::PrepareCloseBuffers>().map(|hook| hook.0)
++        {
++            prepare(self, window, cx)
++        } else {
++            Vec::new()
++        };
+         let dirty_items = self
+             .panes
+             .iter()
+             .flat_map(|pane| {
+                 pane.read(cx).items().filter_map(|item| {
+-                    if item.is_dirty(cx) {
++                    if item.is_dirty(cx) && !shared_views.contains(&item.item_id()) {
+                         item.tab_content_text(0, cx);
+                         Some((pane.clone(), item.boxed_clone()))
+                     } else {
+@@ -12572,8 +12581,25 @@
+     // If the user cancels any save prompt, then keep the app open.
+     let mut prepared_windows = Vec::new();
+     let mut cancelled = false;
+-    for window in workspace_windows {
+-        match prepare_window_to_close(*window, CloseIntent::Quit, cx).await {
++    let single_window = cx.update(|cx| {
++        cx.has_global::<EditorFrame>()
++            && WorkspaceSettings::get_global(cx).restore_on_startup == RestoreOnStartupBehavior::LastWorkspace
++    });
++    let mut windows = workspace_windows.to_vec();
++    if single_window {
++        // Prepare the window that will be restored last, so it stays at the
++        // front of the session's recorded window stack even after save prompts.
++        let front = cx.update(|cx| cx.window_stack().unwrap_or_default().into_iter()
++            .find_map(|handle| handle.downcast::<MultiWorkspace>().filter(|w| windows.contains(w))));
++        windows.sort_by_key(|w| Some(*w) == front);
++    }
++    for (index, window) in windows.iter().enumerate() {
++        let intent = if single_window && index + 1 < windows.len() {
++            CloseIntent::QuitWithoutRestore
++        } else {
++            CloseIntent::Quit
++        };
++        match prepare_window_to_close(*window, intent, cx).await {
+             Ok(true) => prepared_windows.push(*window),
+             Ok(false) => {
+                 cancelled = true;
+@@ -12591,6 +12617,9 @@
+     }
+ 
+     if cancelled {
++        if cx.update(|cx| cx.has_global::<EditorFrame>()) {
++            return false;
++        }
+         flush_windows_serialization(&prepared_windows, cx).await;
+         for window in prepared_windows {
+             window
+@@ -12616,7 +12645,7 @@
+ ) -> Result<bool> {
+     let active_and_workspaces = window
+         .update(cx, |multi_workspace, window, _cx| {
+-            if close_intent == CloseIntent::Quit {
++            if matches!(close_intent, CloseIntent::Quit | CloseIntent::QuitWithoutRestore) {
+                 window.activate_window();
+             }
+             (
+--- a/crates/gpui_windows/src/platform.rs
++++ b/crates/gpui_windows/src/platform.rs
+@@ -733,6 +733,36 @@
+         gpui::scap_screen_capture::scap_screen_sources(&self.foreground_executor)
+     }
+ 
++    fn window_stack(&self) -> Option<Vec<AnyWindowHandle>> {
++        // Session restoration needs the actual front window, including when
++        // focus belongs to another application or the close dialog.
++        let handles = self.raw_window_handles.read();
++        if handles.len() <= 1 {
++            return Some(handles.iter().filter_map(|raw| {
++                window_from_hwnd(raw.as_raw()).map(|window| window.handle)
++            }).collect());
++        }
++        let mut stack = Vec::with_capacity(handles.len());
++        let mut visited = std::collections::HashSet::new();
++        let mut next = unsafe { GetTopWindow(None) }.ok();
++        while let Some(hwnd) = next {
++            // A window can disappear or be reordered during enumeration.
++            if !visited.insert(hwnd.0 as usize) {
++                break;
++            }
++            if handles.iter().any(|raw| raw.as_raw() == hwnd)
++                && let Some(window) = window_from_hwnd(hwnd)
++            {
++                stack.push(window.handle);
++                if stack.len() == handles.len() {
++                    break;
++                }
++            }
++            next = unsafe { GetWindow(hwnd, GW_HWNDNEXT) }.ok();
++        }
++        (stack.len() == handles.len()).then_some(stack)
++    }
++
+     fn active_window(&self) -> Option<AnyWindowHandle> {
+         let active_window_hwnd = unsafe { GetActiveWindow() };
+         self.window_from_hwnd(active_window_hwnd)

@@ -1,0 +1,72 @@
+--- a/crates/ui/src/components/context_menu.rs
++++ b/crates/ui/src/components/context_menu.rs
+@@ -1441,7 +1441,7 @@
+                     let pointer = window.mouse_position();
+                     let inside = |bounds: &Bounds<Pixels>| bounds.contains(&pointer);
+                     if menu.submenu_trigger_bounds.borrow().get(&open.item_index).is_some_and(inside)
+-                        || menu.padded_submenu_bounds().as_ref().is_some_and(inside) {
++                        || menu.submenu_bounds.get().as_ref().is_some_and(inside) {
+                         return;
+                     }
+                     // Hover callbacks for adjacent items may arrive in either order.
+@@ -1709,11 +1709,7 @@
+             ..
+         } = submenu;
+         let disabled = *disabled;
+-        let toggle_state = Some(ix) == self.selected_index
+-            || matches!(
+-                &self.submenu_state,
+-                SubmenuState::Open(open_submenu) if open_submenu.item_index == ix
+-            );
++        let toggle_state = Some(ix) == self.selected_index;
+         let submenu = match &self.submenu_state {
+             SubmenuState::Open(open_submenu) if open_submenu.item_index == ix => self
+                 .submenu_trigger_bounds
+@@ -1774,7 +1770,7 @@
+                     );
+ 
+                     let mouse_in_submenu_zone = this
+-                        .padded_submenu_bounds()
++                        .submenu_bounds.get()
+                         .is_some_and(|bounds| bounds.contains(&window.mouse_position()));
+ 
+                     if is_open_for_this_item
+@@ -1870,20 +1866,6 @@
+             .when_some(submenu, |this, (submenu, trigger_bounds)| {
+                 this.child(self.render_submenu_container(ix, submenu, trigger_bounds.size, cx))
+             })
+-    }
+-
+-    fn padded_submenu_bounds(&self) -> Option<Bounds<Pixels>> {
+-        let bounds = self.submenu_bounds.get()?;
+-        Some(Bounds {
+-            origin: Point {
+-                x: bounds.origin.x - px(50.0),
+-                y: bounds.origin.y - px(50.0),
+-            },
+-            size: Size {
+-                width: bounds.size.width + px(100.0),
+-                height: bounds.size.height + px(100.0),
+-            },
+-        })
+     }
+ 
+     fn render_submenu_container(
+@@ -2164,7 +2146,7 @@
+                                                 &parent.submenu_state,
+                                                 SubmenuState::Open(_)
+                                             ) {
+-                                                if !parent.padded_submenu_bounds().is_some_and(
++                                                if !parent.submenu_bounds.get().is_some_and(
+                                                     |bounds| bounds.contains(&mouse_pos),
+                                                 ) {
+                                                     parent.defer_submenu_close(window, cx);
+@@ -2490,7 +2472,7 @@
+                         .on_mouse_down_out(cx.listener(
+                             |this, event: &MouseDownEvent, window, cx| {
+                                 if matches!(&this.submenu_state, SubmenuState::Open(_)) {
+-                                    if let Some(padded_bounds) = this.padded_submenu_bounds() {
++                                    if let Some(padded_bounds) = this.submenu_bounds.get() {
+                                         if padded_bounds.contains(&event.position) {
+                                             return;
+                                         }

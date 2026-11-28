@@ -1,0 +1,41 @@
+--- a/crates/editor/src/editor.rs
++++ b/crates/editor/src/editor.rs
+@@ -3897,7 +3897,8 @@
+         // the regex). A manual selection made by the user clears this flag, restoring
+         // the normal occurrence-highlight behavior.
+         if self.last_selection_from_search
+-            && self.has_background_highlights(HighlightKey::BufferSearchHighlights)
++            && (self.has_background_highlights(HighlightKey::BufferSearchHighlights)
++                || self.has_background_highlights(HighlightKey::ProjectSearchView))
+         {
+             return None;
+         }
+--- a/crates/search/src/project_search.rs
++++ b/crates/search/src/project_search.rs
+@@ -2296,7 +2296,7 @@
+                     Autoscroll::fit()
+                 };
+                 editor.unfold_ranges(std::slice::from_ref(&range_to_select), false, true, cx);
+-                editor.change_selections(SelectionEffects::scroll(autoscroll), window, cx, |s| {
++                editor.change_selections(SelectionEffects::scroll(autoscroll).from_search(true), window, cx, |s| {
+                     s.select_ranges([range_to_select])
+                 });
+             });
+@@ -2401,7 +2401,7 @@
+                 let range_to_select = editor.range_for_match(first_match);
+                 if editor.selections.newest_anchor().range() != range_to_select {
+                     editor.change_selections(
+-                        SelectionEffects::no_scroll().nav_history(false),
++                        SelectionEffects::no_scroll().nav_history(false).from_search(true),
+                         window,
+                         cx,
+                         |s| s.select_ranges([range_to_select]),
+@@ -2435,7 +2435,7 @@
+                         let range_to_select = match_ranges
+                             .first()
+                             .map(|range| editor.range_for_match(range));
+-                        editor.change_selections(Default::default(), window, cx, |s| {
++                        editor.change_selections(SelectionEffects::default().from_search(true), window, cx, |s| {
+                             s.select_ranges(range_to_select)
+                         });
+                         editor.scroll(Point::default(), window, cx);

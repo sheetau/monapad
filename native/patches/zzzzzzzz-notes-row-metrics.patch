@@ -1,0 +1,73 @@
+--- a/crates/project_panel/src/project_panel.rs
++++ b/crates/project_panel/src/project_panel.rs
+@@ -145,6 +145,9 @@
+     pub sidebar_label: fn() -> &'static str,
+     pub display_name: fn(&Path, &Entry, Option<Entity<language::Buffer>>, &mut Window, &mut App) -> Option<String>,
+     pub label_size: LabelSize,
++    pub row_height: Pixels,
++    pub row_radius: Pixels,
++    pub row_padding: Pixels,
+     pub menu: fn(ContextMenu, &Path, &App) -> ContextMenu,
+ }
+ impl gpui::Global for EntryCustomization {}
+@@ -6332,7 +6335,10 @@
+             .rounded_none()
+             .bg(bg_color)
+             .border_1()
+-            .border_r_2()
++            .map(|row| match cx.try_global::<EntryCustomization>() {
++                Some(host) => row.w_full().flex().flex_col().justify_center().h(host.row_height).rounded(host.row_radius),
++                None => row.border_r_2(),
++            })
+             .border_color(border_color)
+             .hover(|style| style.bg(bg_hover_color).border_color(border_hover_color))
+             .when(is_sticky, |this| this.block_mouse_except_scroll())
+@@ -6686,6 +6692,10 @@
+             )
+             .child(
+                 ListItem::new(id)
++                    .when_some(cx.try_global::<EntryCustomization>(), |item, host| {
++                        // The row border supplies one pixel on each side.
++                        item.content_padding((host.row_padding - px(1.)).max(px(0.)))
++                    })
+                     .indent_level(depth)
+                     .indent_step_size(px(settings.indent_size))
+                     .spacing(match settings.entry_spacing {
+--- a/crates/ui/src/components/list/list_item.rs
++++ b/crates/ui/src/components/list/list_item.rs
+@@ -60,6 +60,7 @@
+     focused: Option<bool>,
+     dock: Option<DockSide>,
+     height: Option<DefiniteLength>,
++    content_padding: Option<Pixels>,
+     aria_role: Option<Role>,
+     aria_label: Option<SharedString>,
+     aria_keyshortcuts: Option<SharedString>,
+@@ -96,6 +97,7 @@
+             focused: None,
+             dock: None,
+             height: None,
++            content_padding: None,
+             aria_role: None,
+             aria_label: None,
+             aria_keyshortcuts: None,
+@@ -267,6 +269,11 @@
+ 
+     pub fn dock(mut self, dock: impl Into<Option<DockSide>>) -> Self {
+         self.dock = dock.into();
++        self
++    }
++
++    pub fn content_padding(mut self, padding: Pixels) -> Self {
++        self.content_padding = Some(padding);
+         self
+     }
+ 
+@@ -363,6 +370,7 @@
+                     .relative()
+                     .gap_1()
+                     .px(DynamicSpacing::Base06.rems(cx))
++                    .when_some(self.content_padding, |row, padding| row.px(padding))
+                     .map(|this| match self.spacing {
+                         ListItemSpacing::Dense => this,
+                         ListItemSpacing::Comfortable => this.py(gpui::px(2.)),

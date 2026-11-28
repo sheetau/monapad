@@ -1,0 +1,82 @@
+--- a/crates/workspace/src/pane.rs
++++ b/crates/workspace/src/pane.rs
+@@ -411,6 +411,7 @@
+     preview_item_id: Option<EntityId>,
+     last_focus_handle_by_item: HashMap<EntityId, WeakFocusHandle>,
+     nav_history: NavHistory,
++    discarded_paths: HashMap<EntityId, (ProjectPath, PathBuf)>,
+     toolbar: Entity<Toolbar>,
+     pub(crate) workspace: WeakEntity<Workspace>,
+     project: WeakEntity<Project>,
+@@ -539,6 +540,34 @@
+     Unpin,
+ }
+ 
++/// A host may persist an unsaved draft before the user discards it.
++pub struct BeforeDiscard(pub fn(&dyn ItemHandle, &mut App) -> Task<Result<Option<PathBuf>>>);
++impl gpui::Global for BeforeDiscard {}
++
++async fn preserve_discarded_item(
++    item: &dyn ItemHandle,
++    project: &Entity<Project>,
++    pane: &Entity<Pane>,
++    cx: &mut AsyncWindowContext,
++) -> Result<()> {
++    let task = cx.update(|_, cx| {
++        let callback = cx.try_global::<BeforeDiscard>()?.0;
++        Some(callback(item, cx))
++    })?;
++    if let Some(task) = task
++        && let Some(absolute) = task.await?
++    {
++        let (tree, path) = project
++            .update(cx, |project, cx| project.find_or_create_worktree(&absolute, false, cx))
++            .await?;
++        let worktree_id = tree.read_with(cx, |tree, _| tree.id());
++        pane.update(cx, |pane, _| {
++            pane.discarded_paths.insert(item.item_id(), (ProjectPath { worktree_id, path }, absolute));
++        });
++    }
++    Ok(())
++}
++
+ impl Pane {
+     pub fn new(
+         workspace: WeakEntity<Workspace>,
+@@ -580,6 +609,7 @@
+             max_tabs,
+             use_max_tabs,
+             last_focus_handle_by_item: Default::default(),
++            discarded_paths: HashMap::default(),
+             nav_history: NavHistory(Arc::new(Mutex::new(NavHistoryState {
+                 mode: NavigationMode::Normal,
+                 backward_stack: Default::default(),
+@@ -2217,6 +2247,12 @@
+                 .lock()
+                 .paths_by_item
+                 .insert(item.item_id(), (path, abs_path));
++        } else if let Some((path, absolute)) = self.discarded_paths.remove(&item.item_id()) {
++            self.nav_history
++                .0
++                .lock()
++                .paths_by_item
++                .insert(item.item_id(), (path, Some(absolute)));
+         } else {
+             self.nav_history
+                 .0
+@@ -2245,6 +2281,7 @@
+ 
+         let path_style = project.read_with(cx, |project, cx| project.path_style(cx));
+         if save_intent == SaveIntent::Skip {
++            preserve_discarded_item(item, &project, &pane, cx).await?;
+             let is_saveable_singleton = cx.update(|_window, cx| {
+                 item.can_save(cx) && item.buffer_kind(cx) == ItemBufferKind::Singleton
+             })?;
+@@ -2411,6 +2448,7 @@
+                         match answer {
+                             Ok(0) => {}
+                             Ok(1) => {
++                                preserve_discarded_item(item, &project, &pane, cx).await?;
+                                 // Don't save this file - reload from disk to discard changes
+                                 pane.update_in(cx, |pane, _, cx| {
+                                     if pane.is_tab_pinned(item_ix) && !item.can_save(cx) {

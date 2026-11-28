@@ -1,0 +1,2322 @@
+--- a/crates/command_palette/src/command_palette.rs
++++ b/crates/command_palette/src/command_palette.rs
+@@ -144,6 +144,7 @@
+                 }
+ 
+                 Some(Command {
++                    aliases: Vec::new(),
+                     label: None,
+                     name: SharedString::from(humanize_action_name(action.name())),
+                     action,
+@@ -152,23 +153,29 @@
+             })
+             .collect();
+ 
+-        for entry in menu {
+-            if !entry.enabled {
+-                commands.retain(|command| !command.action.partial_eq(&*entry.action));
+-                continue;
+-            }
+-            let name = humanize_action_name(entry.action.name());
+-            let label = format!("{} · {}", entry.label, name);
+-            if let Some(command) = commands.iter_mut().find(|c| c.action.partial_eq(&*entry.action)) {
+-                command.label = Some(match command.label.take() {
+-                    Some(previous) => format!("{} / {}", entry.label, previous).into(),
+-                    None => label.into(),
+-                });
+-            } else if commands.iter().any(|c| c.action.name() == entry.action.name()) {
++        if cx.has_global::<MenuCommands>() {
++            let available = std::mem::take(&mut commands);
++            for entry in menu.into_iter().filter(|entry| entry.enabled) {
++                if let Some(command) = commands.iter_mut().find(|c| c.action.partial_eq(&*entry.action)) {
++                    command.aliases.push(entry.label.into());
++                    continue;
++                }
++                let Some(registered) = available.iter()
++                    .find(|command| command.action.partial_eq(&*entry.action))
++                    .or_else(|| available.iter().find(|command| command.action.name() == entry.action.name()))
++                else {
++                    continue;
++                };
++                let name = if registered.action.partial_eq(&*entry.action) {
++                    registered.name.clone()
++                } else {
++                    format!("{} [{}]", registered.name, entry.key).into()
++                };
+                 commands.push(Command {
+-                    name: format!("{} [{}]", name, entry.key).into(),
+-                    label: Some(label.into()),
++                    name,
+                     action: entry.action,
++                    label: Some(entry.label.into()),
++                    aliases: vec![registered.name.clone()],
+                     usage: None,
+                 });
+             }
+@@ -234,6 +241,7 @@
+ 
+ pub struct CommandPaletteDelegate {
+     latest_query: String,
++    requested_query: String,
+     command_palette: WeakEntity<CommandPalette>,
+     workspace: WeakEntity<Workspace>,
+     all_commands: Vec<Command>,
+@@ -249,6 +257,7 @@
+ }
+ 
+ struct Command {
++    aliases: Vec<SharedString>,
+     label: Option<SharedString>,
+     name: SharedString,
+     action: Box<dyn Action>,
+@@ -349,6 +358,7 @@
+ impl Clone for Command {
+     fn clone(&self) -> Self {
+         Self {
++            aliases: self.aliases.clone(),
+             label: self.label.clone(),
+             name: self.name.clone(),
+             action: self.action.boxed_clone(),
+@@ -373,6 +383,7 @@
+             selected_ix: 0,
+             previous_focus_handle,
+             latest_query: String::new(),
++            requested_query: String::new(),
+             updating_matches: None,
+             query_history: QueryHistory::default(),
+         }
+@@ -386,6 +397,9 @@
+         intercept_result: CommandInterceptResult,
+         _: &mut Context<Picker<Self>>,
+     ) {
++        if query != self.requested_query {
++            return;
++        }
+         self.updating_matches.take();
+         self.latest_query = query;
+ 
+@@ -405,6 +419,7 @@
+             }
+             let string = SharedString::from(string);
+             commands.push(Command {
++                aliases: Vec::new(),
+                 label: None,
+                 name: string.clone(),
+                 action,
+@@ -500,9 +515,9 @@
+             })
+             .child(
+                 ButtonLike::new(("remove-command-history", ix))
+-                    .aria_label("Remove from Command History")
++                    .aria_label(ui::localized("commandpalette.removeFromCommandHistory", "Remove from Command History"))
+                     .tooltip(Tooltip::for_action_title(
+-                        "Remove from Command History",
++                        ui::localized("commandpalette.removeFromCommandHistory", "Remove from Command History"),
+                         &RemoveSelected,
+                     ))
+                     .child(
+@@ -563,7 +578,7 @@
+     }
+ 
+     fn placeholder_text(&self, _window: &mut Window, _cx: &mut App) -> Arc<str> {
+-        "Execute a command...".into()
++        ui::localized("palette.prompt", "Execute a command...").into()
+     }
+ 
+     fn select_history(
+@@ -625,6 +640,8 @@
+         window: &mut Window,
+         cx: &mut Context<Picker<Self>>,
+     ) -> gpui::Task<()> {
++        let typed_query = query.clone();
++        self.requested_query = typed_query.clone();
+         let settings = WorkspaceSettings::get_global(cx);
+         if let Some(alias) = settings.command_aliases.get(&query) {
+             query = alias.as_ref().to_owned();
+@@ -632,13 +649,14 @@
+ 
+         let workspace = self.workspace.clone();
+ 
+-        let intercept_task = GlobalCommandPaletteInterceptor::intercept(&query, workspace, cx);
++        let intercept_task = if cx.has_global::<MenuCommands>() { None } else { GlobalCommandPaletteInterceptor::intercept(&query, workspace, cx) };
+ 
+         let (mut tx, mut rx) = postage::dispatch::channel(1);
+ 
+         let query_str = query.as_str();
+-        let is_zed_link = parse_zed_link(query_str, cx).is_some();
+-
++        let is_zed_link = !cx.has_global::<MenuCommands>() && parse_zed_link(query_str, cx).is_some();
++
++        let notebook = cx.has_global::<MenuCommands>();
+         let task = cx.background_spawn({
+             let mut commands = self.all_commands.clone();
+             let command_usage = self.command_usage(cx);
+@@ -649,12 +667,15 @@
+                 for command in &mut commands {
+                     command.usage = command_usage.get(&command.name).copied();
+                 }
+-                commands.sort_by_key(|command| (Reverse(command.usage), command.name.clone()));
++                commands.sort_by_key(|command| (Reverse(command.usage), command.label.as_ref().unwrap_or(&command.name).clone()));
+ 
+                 let candidates = commands
+                     .iter()
+                     .enumerate()
+-                    .map(|(ix, command)| StringMatchCandidate::new(ix, command.label.as_ref().unwrap_or(&command.name)))
++                    .flat_map(|(ix, command)| {
++                        let label = command.label.as_ref().unwrap_or(&command.name);
++                        std::iter::once(label).chain(command.aliases.iter()).map(move |name| StringMatchCandidate::new(ix, name))
++                    })
+                     .collect::<Vec<_>>();
+ 
+                 let mut matches = fuzzy_nucleo::match_strings_async(
+@@ -668,17 +689,34 @@
+                 )
+                 .await;
+ 
++                let mut seen = std::collections::HashSet::new();
++                matches.retain(|hit| seen.insert(hit.candidate_id));
++                for hit in &mut matches {
++                    if let Some(label) = &commands[hit.candidate_id].label && &hit.string != label {
++                        hit.string = label.clone();
++                        hit.positions.clear();
++                    }
++                }
++
+                 let used_commands = commands
+                     .iter()
+                     .take_while(|command| command.usage.is_some())
+                     .count();
+-                matches.sort_by_key(|string_match| {
++                if notebook && !query.is_empty() {
++                    let query = query.to_lowercase();
++                    matches.sort_by_key(|hit| {
++                        let command = &commands[hit.candidate_id];
++                        !command.label.iter().chain(command.aliases.iter()).any(|label| label.to_lowercase() == query)
++                    });
++                } else {
++                    matches.sort_by_key(|string_match| {
+                     if string_match.candidate_id < used_commands {
+                         string_match.candidate_id
+                     } else {
+                         usize::MAX
+                     }
+-                });
++                    });
++                }
+ 
+                 let intercept_result = if is_zed_link {
+                     CommandInterceptResult {
+@@ -715,7 +753,7 @@
+                 .update(cx, |picker, cx| {
+                     picker
+                         .delegate
+-                        .matches_updated(query, commands, matches, intercept_result, cx)
++                        .matches_updated(typed_query, commands, matches, intercept_result, cx)
+                 })
+                 .ok();
+         })
+@@ -755,6 +793,7 @@
+ 
+     fn confirm(&mut self, secondary: bool, window: &mut Window, cx: &mut Context<Picker<Self>>) {
+         if secondary {
++            if cx.has_global::<MenuCommands>() { return; }
+             let Some(selected_command) = self.selected_command() else {
+                 return;
+             };
+@@ -887,9 +926,9 @@
+                 .justify_end()
+                 .border_t_1()
+                 .border_color(cx.theme().colors().border_variant)
+-                .child(keybinding_buttons)
++                .when(!cx.has_global::<MenuCommands>(), |row| row.child(keybinding_buttons))
+                 .child(
+-                    Button::new("run-action", "Run")
++                    Button::new("run-action", ui::localized("commandpalette.run", "Run"))
+                         .key_binding(
+                             KeyBinding::for_action_in(&menu::Confirm, &focus_handle, cx)
+                                 .map(|kb| kb.size(rems_from_px(12_f32))),
+@@ -1416,6 +1455,7 @@
+                 .into_iter()
+                 .enumerate()
+                 .map(|(index, (name, action))| Command {
++                    aliases: Vec::new(),
+                     label: None,
+                     name: SharedString::from(name),
+                     action,
+--- a/crates/editor/src/mouse_context_menu.rs
++++ b/crates/editor/src/mouse_context_menu.rs
+@@ -244,6 +244,20 @@
+             });
+ 
+         ui::ContextMenu::build(window, cx, |menu, _window, _cx| {
++            if _cx.has_global::<workspace::EditorFrame>() {
++                return menu.on_blur_subscription(Subscription::new(|| {}))
++                    .action(ui::localized("shell.undo", "Undo"), Box::new(crate::actions::Undo))
++                    .action(ui::localized("shell.redo", "Redo"), Box::new(crate::actions::Redo))
++                    .separator()
++                    .action(ui::localized("shell.cut", "Cut"), Box::new(Cut))
++                    .action(ui::localized("shell.copy", "Copy"), Box::new(Copy))
++                    .action(ui::localized("shell.paste", "Paste"), Box::new(Paste))
++                    .action(ui::localized("shell.selectAll", "Select All"), Box::new(crate::actions::SelectAll))
++                    .separator()
++                    .action(ui::localized("format.document", "Format Document"), Box::new(Format))
++                    .when(format_selections, |menu| menu.action(ui::localized("editor.formatSelection", "Format Selection"), Box::new(FormatSelections)))
++                    .when(is_markdown, |menu| menu.action(ui::localized("menu.preview", "Markdown Preview"), Box::new(OpenMarkdownPreview)));
++            }
+             let builder = menu
+                 .on_blur_subscription(Subscription::new(|| {}))
+                 .when(run_to_cursor, |builder| {
+@@ -280,9 +294,9 @@
+                 )
+                 .separator()
+                 .action("Rename Symbol", Box::new(Rename))
+-                .action("Format Buffer", Box::new(Format))
++                .action(ui::localized("format.document", "Format Buffer"), Box::new(Format))
+                 .when(format_selections, |cx| {
+-                    cx.action("Format Selections", Box::new(FormatSelections))
++                    cx.action(ui::localized("editor.formatSelection", "Format Selections"), Box::new(FormatSelections))
+                 })
+                 .action(
+                     "Show Code Actions",
+@@ -295,10 +309,10 @@
+                     this.action("Add to Agent Thread", Box::new(AddSelectionToThread))
+                 })
+                 .separator()
+-                .action("Cut", Box::new(Cut))
+-                .action("Copy", Box::new(Copy))
+-                .action("Copy and Trim", Box::new(CopyAndTrim))
+-                .action("Paste", Box::new(Paste))
++                .action(ui::localized("shell.cut", "Cut"), Box::new(Cut))
++                .action(ui::localized("shell.copy", "Copy"), Box::new(Copy))
++                .action(ui::localized("editor.copyAndTrim", "Copy and Trim"), Box::new(CopyAndTrim))
++                .action(ui::localized("shell.paste", "Paste"), Box::new(Paste))
+                 .separator()
+                 .action_disabled_when(
+                     !has_reveal_target,
+@@ -306,7 +320,7 @@
+                     Box::new(RevealInFileManager),
+                 )
+                 .when(is_markdown, |builder| {
+-                    builder.action("Open Markdown Preview", Box::new(OpenMarkdownPreview))
++                    builder.action(ui::localized("editor.openMarkdownPreview", "Open Markdown Preview"), Box::new(OpenMarkdownPreview))
+                 })
+                 .when(is_svg, |builder| {
+                     builder.action("Open SVG Preview", Box::new(OpenSvgPreview))
+--- a/crates/encoding_selector/src/active_buffer_encoding.rs
++++ b/crates/encoding_selector/src/active_buffer_encoding.rs
+@@ -76,13 +76,13 @@
+         }
+ 
+         let (disabled, tooltip_text) = if self.is_dirty {
+-            (true, "Save file to change encoding")
++            (true, ui::localized("encodingselector.saveFileToChangeEncoding", "Save file to change encoding"))
+         } else if self.is_shared {
+             (true, "Cannot change encoding during collaboration")
+         } else if self.is_via_remote_server {
+             (true, "Cannot change encoding of remote server file")
+         } else {
+-            (false, "Reopen with Encoding")
++            (false, ui::localized("encodingselector.reopenWithEncoding", "Reopen with Encoding"))
+         };
+ 
+         div().ml(workspace::StatusBar::item_spacing(cx)).child(
+--- a/crates/encoding_selector/src/encoding_selector.rs
++++ b/crates/encoding_selector/src/encoding_selector.rs
+@@ -60,7 +60,7 @@
+             workspace.show_toast(
+                 Toast::new(
+                     NotificationId::unique::<EncodingSelector>(),
+-                    "Save file to change encoding",
++                    ui::localized("encodingselector.saveFileToChangeEncoding", "Save file to change encoding"),
+                 ),
+                 cx,
+             );
+@@ -149,7 +149,7 @@
+         let current_encoding = self.buffer.read(cx).encoding();
+ 
+         if candidate_encoding.name() == current_encoding.name() {
+-            format!("{} (current)", candidate_encoding.name())
++            ui::format_message(ui::localized("picker.current", "{name} (current)"), &[("name", &candidate_encoding.name())])
+         } else {
+             candidate_encoding.name().to_string()
+         }
+@@ -225,7 +225,7 @@
+     }
+ 
+     fn placeholder_text(&self, _window: &mut Window, _cx: &mut App) -> Arc<str> {
+-        "Reopen with encoding...".into()
++        ui::localized("encodingselector.reopenWithEncoding", "Reopen with encoding...").into()
+     }
+ 
+     fn match_count(&self) -> usize {
+--- a/crates/file_finder/src/file_finder.rs
++++ b/crates/file_finder/src/file_finder.rs
+@@ -1686,7 +1686,7 @@
+                     vec![],
+                 ),
+                 Match::CreateNew(project_path) => (
+-                    format!("Create File: {}", project_path.path.display(path_style)),
++                    ui::format_message(ui::localized("file.createNamed", "Create file {name}"), &[("name", &project_path.path.display(path_style))]),
+                     vec![],
+                     String::from(""),
+                     vec![],
+@@ -2159,7 +2159,7 @@
+     }
+ 
+     fn placeholder_text(&self, _window: &mut Window, _cx: &mut App) -> Arc<str> {
+-        "Search project files...".into()
++        ui::localized("monaco.quickOpen.placeholder", "Search project files...").into()
+     }
+ 
+     fn searchbar_trailer(
+@@ -2172,9 +2172,9 @@
+         // Clicking includes ignored files unless they're already included, in
+         // which case it excludes them again (see `handle_toggle_ignored`).
+         let tooltip_label = if including_ignored {
+-            "Exclude Ignored Files"
++            ui::localized("filefinder.excludeIgnoredFiles", "Exclude Ignored Files")
+         } else {
+-            "Include Ignored Files"
++            ui::localized("filefinder.includeIgnoredFiles", "Include Ignored Files")
+         };
+ 
+         let filter_button = IconButton::new("filter-ignored", IconName::FileIgnored)
+@@ -2479,16 +2479,16 @@
+         _cx: &mut Context<Picker<Self>>,
+     ) -> Vec<picker::PickerAction> {
+         let open_label: SharedString = if self.selected_matches.len() > 1 {
+-            "Open multiple".into()
++            ui::localized("filefinder.openMultiple", "Open multiple").into()
+         } else {
+-            "Open File".into()
++            ui::localized("workspace.openFile", "Open File").into()
+         };
+         vec![
+-            picker::PickerAction::header("Split…"),
+-            picker::PickerAction::button("Left", pane::SplitLeft::default().boxed_clone()),
+-            picker::PickerAction::button("Right", pane::SplitRight::default().boxed_clone()),
+-            picker::PickerAction::button("Up", pane::SplitUp::default().boxed_clone()),
+-            picker::PickerAction::button("Down", pane::SplitDown::default().boxed_clone()),
++            picker::PickerAction::header(ui::localized("filefinder.split", "Split…")),
++            picker::PickerAction::button(ui::localized("filefinder.left", "Left"), pane::SplitLeft::default().boxed_clone()),
++            picker::PickerAction::button(ui::localized("filefinder.right", "Right"), pane::SplitRight::default().boxed_clone()),
++            picker::PickerAction::button(ui::localized("filefinder.up", "Up"), pane::SplitUp::default().boxed_clone()),
++            picker::PickerAction::button(ui::localized("filefinder.down", "Down"), pane::SplitDown::default().boxed_clone()),
+             picker::PickerAction::separator(),
+             picker::PickerAction::button(open_label, menu::Confirm.boxed_clone()),
+         ]
+--- a/crates/go_to_line/src/cursor_position.rs
++++ b/crates/go_to_line/src/cursor_position.rs
+@@ -1,7 +1,7 @@
+ use editor::{Editor, EditorEvent, MBTextSummary, MultiBufferSnapshot};
+ use gpui::{App, Entity, FocusHandle, Focusable, Styled, Subscription, Task, WeakEntity};
+ use settings::{RegisterSetting, Settings};
+-use std::{fmt::Write, num::NonZeroU32, time::Duration};
++use std::{num::NonZeroU32, time::Duration};
+ use text::{Point, Selection};
+ use ui::{
+     Button, ButtonCommon, Clickable, Context, FluentBuilder, IntoElement, LabelSize, ParentElement,
+@@ -171,27 +171,19 @@
+         } = self.selected_count;
+         let format = LineIndicatorFormat::get(None, cx);
+         let is_short_format = format == &LineIndicatorFormat::Short;
+-        let lines = (lines > 1).then_some((lines, "line"));
+-        let selections = (selections > 1).then_some((selections, "selection"));
+-        let characters = (characters > 0).then_some((characters, "character"));
+-        if (None, None, None) == (characters, selections, lines) {
+-            // Nothing to display.
+-            return;
+-        }
+-        write!(text, " (").unwrap();
+-        let mut wrote_once = false;
+-        for (count, name) in [selections, lines, characters].into_iter().flatten() {
+-            if wrote_once {
+-                write!(text, ", ").unwrap();
+-            }
+-            let name = if is_short_format { &name[..1] } else { name };
+-            let plural_suffix = if count > 1 && !is_short_format {
+-                "s"
+-            } else {
+-                ""
+-            };
+-            write!(text, "{count} {name}{plural_suffix}").unwrap();
+-            wrote_once = true;
++        let counts = [
++            (selections, selections > 1, if is_short_format { ui::localized("selection.shortRanges", "{count} s") } else { ui::localized("selection.ranges", "{count} selections") }),
++            (lines, lines > 1, if is_short_format { ui::localized("selection.shortLines", "{count} l") } else { ui::localized("selection.lines", "{count} lines") }),
++            (characters, characters > 0, if is_short_format { ui::localized("selection.shortCharacters", "{count} c") } else if characters == 1 { ui::localized("selection.character", "{count} character") } else { ui::localized("selection.characters", "{count} characters") }),
++        ];
++        let mut parts = counts.iter().filter(|(_, show, _)| *show)
++            .map(|(count, _, template)| ui::format_message(template, &[("count", count)]));
++        let Some(first) = parts.next() else { return };
++        text.push_str(" (");
++        text.push_str(&first);
++        for part in parts {
++            text.push_str(", ");
++            text.push_str(&part);
+         }
+         text.push(')');
+     }
+@@ -226,10 +218,7 @@
+                 Button::new("go-to-line-column", text)
+                     .height(gpui::px(20.)).label_size(LabelSize::Small)
+                     .tab_index(0isize)
+-                    .aria_label(format!(
+-                        "Line {}, column {}",
+-                        position.line, position.character
+-                    ))
++                    .aria_label(ui::format_message(ui::localized("goto.position", "Line {line}, column {column}"), &[("line", &position.line), ("column", &position.character)]))
+                     .on_click(cx.listener(|this, _, window, cx| {
+                         if let Some(workspace) = this.workspace.upgrade() {
+                             workspace.update(cx, |workspace, cx| {
+@@ -247,13 +236,13 @@
+                     }))
+                     .tooltip(move |_window, cx| match context.as_ref() {
+                         Some(context) => Tooltip::for_action_in(
+-                            "Go to Line/Column",
++                            ui::localized("gotoline.goToLineColumn", "Go to Line/Column"),
+                             &editor::actions::ToggleGoToLine,
+                             context,
+                             cx,
+                         ),
+                         None => Tooltip::for_action(
+-                            "Go to Line/Column",
++                            ui::localized("gotoline.goToLineColumn", "Go to Line/Column"),
+                             &editor::actions::ToggleGoToLine,
+                             cx,
+                         ),
+--- a/crates/go_to_line/src/go_to_line.rs
++++ b/crates/go_to_line/src/go_to_line.rs
+@@ -133,12 +133,7 @@
+         });
+         let line_editor_change = cx.subscribe_in(&line_editor, window, Self::on_line_editor_event);
+ 
+-        let current_text = format!(
+-            "Current Line: {} of {} (column {})",
+-            line,
+-            last_line + 1,
+-            column
+-        );
++        let current_text = ui::format_message(ui::localized("goto.current", "Line {line} of {total}, column {column}"), &[("line", &line), ("total", &(last_line + 1)), ("column", &column)]);
+ 
+         Self {
+             line_editor,
+@@ -313,13 +308,13 @@
+             } else {
+                 self.current_line.saturating_sub(offset.unsigned_abs())
+             };
+-            format!("Go to line {target_line} ({offset:+} from current)").into()
++            ui::format_message(ui::localized("goto.relative", "Go to line {line} ({offset})"), &[("line", &target_line), ("offset", &format_args!("{offset:+}"))]).into()
+         } else {
+             match self.line_and_char_from_query(cx) {
+                 Some((line, Some(character))) => {
+-                    format!("Go to line {line}, character {character}").into()
++                    ui::format_message(ui::localized("goto.lineColumn", "Go to line {line}, column {column}"), &[("line", &line), ("column", &character)]).into()
+                 }
+-                Some((line, None)) => format!("Go to line {line}").into(),
++                Some((line, None)) => ui::format_message(ui::localized("goto.line", "Go to line {line}"), &[("line", &line)]).into(),
+                 None => self.current_text.clone(),
+             }
+         };
+--- a/crates/language_selector/src/active_buffer_language.rs
++++ b/crates/language_selector/src/active_buffer_language.rs
+@@ -49,14 +49,14 @@
+             let active_language_text = if let Some(active_language_text) = active_language {
+                 active_language_text.to_string()
+             } else {
+-                "Unknown".to_string()
++                ui::localized("languageselector.unknown", "Unknown").to_string()
+             };
+ 
+             el.ml(workspace::StatusBar::item_spacing(cx)).child(
+                 Button::new("change-language", active_language_text.clone())
+                     .height(gpui::px(20.)).label_size(LabelSize::Small)
+                     .tab_index(0isize)
+-                    .aria_label(format!("Language: {active_language_text}"))
++                    .aria_label(ui::format_message(ui::localized("language.active", "Language: {name}"), &[("name", &active_language_text)]))
+                     .on_click(cx.listener(|this, _, window, cx| {
+                         if let Some(workspace) = this.workspace.upgrade() {
+                             workspace.update(cx, |workspace, cx| {
+@@ -64,7 +64,7 @@
+                             });
+                         }
+                     }))
+-                    .tooltip(|_window, cx| Tooltip::for_action("Select Language", &Toggle, cx)),
++                    .tooltip(|_window, cx| Tooltip::for_action(ui::localized("languageselector.selectLanguage", "Select Language"), &Toggle, cx)),
+             )
+         })
+     }
+--- a/crates/language_selector/src/language_selector.rs
++++ b/crates/language_selector/src/language_selector.rs
+@@ -164,7 +164,7 @@
+         if let Some(buffer_language) = buffer_language
+             .filter(|buffer_language| buffer_language.name().as_ref() == mat.string.as_str())
+         {
+-            label.push_str(" (current)");
++            label = ui::format_message(ui::localized("picker.current", "{name} (current)"), &[("name", &label)]);
+             let icon = need_icon
+                 .then(|| self.language_icon(&buffer_language.config().matcher, cx))
+                 .flatten();
+@@ -204,7 +204,7 @@
+     }
+ 
+     fn placeholder_text(&self, _window: &mut Window, _cx: &mut App) -> Arc<str> {
+-        "Select a language…".into()
++        ui::localized("languageselector.selectLanguageMode", "Select a language…").into()
+     }
+ 
+     fn match_count(&self) -> usize {
+--- a/crates/line_ending_selector/src/line_ending_indicator.rs
++++ b/crates/line_ending_selector/src/line_ending_indicator.rs
+@@ -46,7 +46,7 @@
+                             LineEndingSelector::toggle(editor, window, cx);
+                         }
+                     }))
+-                    .tooltip(|_window, cx| Tooltip::for_action("Select Line Ending", &Toggle, cx)),
++                    .tooltip(|_window, cx| Tooltip::for_action(ui::localized("lineendingselector.selectEndOfLineSequence", "Select Line Ending"), &Toggle, cx)),
+             )
+         })
+     }
+--- a/crates/line_ending_selector/src/line_ending_selector.rs
++++ b/crates/line_ending_selector/src/line_ending_selector.rs
+@@ -119,7 +119,7 @@
+     }
+ 
+     fn placeholder_text(&self, _window: &mut Window, _cx: &mut App) -> Arc<str> {
+-        "Select a line ending…".into()
++        ui::localized("lineendingselector.selectEndOfLineSequence", "Select a line ending…").into()
+     }
+ 
+     fn match_count(&self) -> usize {
+--- a/crates/markdown_preview/src/markdown_preview_view.rs
++++ b/crates/markdown_preview/src/markdown_preview_view.rs
+@@ -1674,12 +1674,9 @@
+         // full path for files outside the project. The directories needed to tell apart files
+         // with the same name are shown in the description.
+         let title = match editor {
+-            Some(editor) if params.truncate_title_middle => format!("Preview {}", editor.title(cx)),
+-            Some(editor) => format!(
+-                "Preview {}",
+-                util::truncate_and_trailoff(&editor.title(cx), max_title_len)
+-            ),
+-            None => "Markdown Preview".to_string(),
++            Some(editor) if params.truncate_title_middle => ui::format_message(ui::localized("preview.title", "Preview {name}"), &[("name", &editor.title(cx))]),
++            Some(editor) => ui::format_message(ui::localized("preview.title", "Preview {name}"), &[("name", &util::truncate_and_trailoff(&editor.title(cx), max_title_len))]),
++            None => ui::localized("menu.preview", "Markdown Preview").to_string(),
+         };
+         let description = editor
+             .zip(params.detail)
+@@ -1726,9 +1723,9 @@
+             .as_ref()
+             .map(|editor_state| {
+                 let title = editor_state.editor.read(cx).tab_content_text(detail, cx);
+-                format!("Preview {title}").into()
+-            })
+-            .unwrap_or_else(|| SharedString::from("Markdown Preview"))
++                ui::format_message(ui::localized("preview.title", "Preview {name}"), &[("name", &title)]).into()
++            })
++            .unwrap_or_else(|| SharedString::from(ui::localized("menu.preview", "Markdown Preview")))
+     }
+ 
+     // Save As writes the source file, so suggest its name rather than the tab text, which can be a
+@@ -1737,7 +1734,7 @@
+         self.active_editor
+             .as_ref()
+             .map(|editor_state| editor_state.editor.read(cx).suggested_filename(cx))
+-            .unwrap_or_else(|| SharedString::from("Markdown Preview"))
++            .unwrap_or_else(|| SharedString::from(ui::localized("menu.preview", "Markdown Preview")))
+     }
+ 
+     fn tab_tooltip_text(&self, cx: &App) -> Option<SharedString> {
+@@ -1757,7 +1754,7 @@
+         _: &mut Window,
+         _: &mut Context<Self>,
+     ) -> Vec<(SharedString, Box<dyn Action>)> {
+-        vec![("Show Source".into(), Box::new(CloseAndReturnToEditor))]
++        vec![(ui::localized("markdownpreview.showSource", "Show Source").into(), Box::new(CloseAndReturnToEditor))]
+     }
+ 
+     fn added_to_workspace(
+@@ -1976,7 +1973,7 @@
+                                         menu.when_some(focus, |menu, focus| menu.context(focus))
+                                             .when_some(selected_text, |menu, text| {
+                                                 menu.entry(
+-                                                    "Copy",
++                                                    ui::localized("shell.copy", "Copy"),
+                                                     Some(Box::new(markdown::Copy)),
+                                                     move |_, cx| {
+                                                         cx.write_to_clipboard(
+@@ -1989,7 +1986,7 @@
+                                             })
+                                             .when_some(selected_markdown, |menu, text| {
+                                                 menu.entry(
+-                                                    "Copy as Markdown",
++                                                    ui::localized("markdownpreview.copyAsMarkdown", "Copy as Markdown"),
+                                                     Some(Box::new(markdown::CopyAsMarkdown)),
+                                                     move |_, cx| {
+                                                         cx.write_to_clipboard(
+@@ -2001,7 +1998,7 @@
+                                                 )
+                                             })
+                                             .when_some(context_menu_link, |menu, url| {
+-                                                menu.entry("Copy Link", None, move |_, cx| {
++                                                menu.entry(ui::localized("markdownpreview.copyLink", "Copy Link"), None, move |_, cx| {
+                                                     cx.write_to_clipboard(
+                                                         ClipboardItem::new_string(url.to_string()),
+                                                     );
+--- a/crates/open_path_prompt/src/open_path_prompt.rs
++++ b/crates/open_path_prompt/src/open_path_prompt.rs
+@@ -162,9 +162,9 @@
+         }
+         delegate.with_footer(Arc::new(move |_, cx| {
+             let (primary_label, secondary_label) = if mode == OpenPathPromptMode::NewWindow {
+-                ("New Window", "This Window")
++                (ui::localized("menu.newWindow", "New Window"), ui::localized("picker.thisWindow", "This Window"))
+             } else {
+-                ("This Window", "New Window")
++                (ui::localized("picker.thisWindow", "This Window"), ui::localized("menu.newWindow", "New Window"))
+             };
+             Some(
+                 h_flex()
+@@ -767,11 +767,11 @@
+                         self.should_dismiss = false;
+                         let answer = window.prompt(
+                             gpui::PromptLevel::Critical,
+-                            &format!("{prompted_path:?} already exists. Do you want to replace it?"),
++                            &ui::format_message(ui::localized("file.replaceExisting", "A file or folder named {name} already exists. Replace it?"), &[("name", &prompted_path.display())]),
+                             Some(
+-                                "A file or folder with the same name already exists. Replacing it will overwrite its current contents.",
++                                ui::localized("picker.overwriteDetail", "A file or folder with the same name already exists. Replacing it will overwrite its current contents."),
+                             ),
+-                            &["Replace", "Cancel"],
++                            &[ui::localized("menu.replace", "Replace"), ui::localized("merge.cancel", "Cancel")],
+                             cx
+                         );
+                         self.replace_prompt = cx.spawn_in(window, async move |picker, cx| {
+@@ -880,7 +880,7 @@
+         match &self.directory_state {
+             DirectoryState::List { parent_path, .. } => {
+                 let (label, indices) = if is_current_dir_candidate {
+-                    ("open this directory".to_string(), vec![])
++                    (ui::localized("file.openFolder", "open this directory").to_string(), vec![])
+                 } else if *parent_path == self.prompt_root {
+                     match_positions.iter_mut().for_each(|position| {
+                         *position += self.prompt_root.len();
+@@ -926,7 +926,7 @@
+                                 let label = if user_input.is_dir {
+                                     label
+                                 } else {
+-                                    format!("{label} (replace)")
++                                    format!("{label} ({})", ui::localized("menu.replace", "Replace"))
+                                 };
+                                 StyledText::new(label)
+                                     .with_default_highlights(
+@@ -938,7 +938,7 @@
+                                     )
+                                     .into_any_element()
+                             } else {
+-                                StyledText::new(format!("{label} (create)"))
++                                StyledText::new(format!("{label} ({})", ui::localized("file.create", "Create")))
+                                     .with_default_highlights(
+                                         &window.text_style(),
+                                         vec![(
+@@ -978,22 +978,19 @@
+ 
+     fn no_matches_text(&self, _window: &mut Window, _cx: &mut App) -> Option<SharedString> {
+         Some(match &self.directory_state {
+-            DirectoryState::Create { .. } => SharedString::from("Type a path…"),
++            DirectoryState::Create { .. } => SharedString::from(ui::localized("picker.pathHint", "Type a path…")),
+             DirectoryState::List {
+                 error: Some(error), ..
+             } => error.clone(),
+             DirectoryState::List { .. } | DirectoryState::None { .. } => {
+-                SharedString::from("No such file or directory")
++                SharedString::from(ui::localized("picker.pathMissing", "No such file or directory"))
+             }
+         })
+     }
+ 
+     fn placeholder_text(&self, _window: &mut Window, _cx: &mut App) -> Arc<str> {
+         Arc::from(
+-            format!(
+-                "[directory{}]filename.ext",
+-                self.path_style.primary_separator()
+-            )
++            ui::format_message(ui::localized("picker.examplePath", "[folder{separator}]filename.ext"), &[("separator", &self.path_style.primary_separator())])
+             .as_str(),
+         )
+     }
+--- a/crates/outline/src/outline.rs
++++ b/crates/outline/src/outline.rs
+@@ -272,7 +272,7 @@
+     }
+ 
+     fn placeholder_text(&self, _window: &mut Window, _cx: &mut App) -> Arc<str> {
+-        "Search buffer symbols...".into()
++        ui::localized("outline.goToSymbolInEditor", "Search buffer symbols...").into()
+     }
+ 
+     fn match_count(&self) -> usize {
+--- a/crates/picker/src/footer.rs
++++ b/crates/picker/src/footer.rs
+@@ -141,7 +141,7 @@
+ 
+         h_flex()
+             .child(
+-                Button::new("picker-preview-toggle", "Preview")
++                Button::new("picker-preview-toggle", ui::localized("picker.preview", "Preview"))
+                     .when(preview_visible, |this| this.color(Color::Accent))
+                     .key_binding(
+                         KeyBinding::for_action_in(&TogglePreview, &focus_handle, cx)
+@@ -159,7 +159,7 @@
+                             .toggle_state(current == preview::Layout::Below)
+                             .tooltip(move |_window, cx| {
+                                 Tooltip::for_action_in(
+-                                    "Preview Below",
++                                    ui::localized("picker.previewBelow", "Preview Below"),
+                                     &SetPreviewBelow,
+                                     &below_focus_handle,
+                                     cx,
+@@ -175,7 +175,7 @@
+                             .toggle_state(current == preview::Layout::Right)
+                             .tooltip(move |_window, cx| {
+                                 Tooltip::for_action_in(
+-                                    "Preview to the Right",
++                                    ui::localized("picker.previewToTheRight", "Preview to the Right"),
+                                     &SetPreviewRight,
+                                     &right_focus_handle,
+                                     cx,
+@@ -198,7 +198,7 @@
+         PopoverMenu::new("picker-actions-menu")
+             .with_handle(self.actions_menu_handle.clone())
+             .trigger(
+-                Button::new("picker-actions-trigger", "Actions…")
++                Button::new("picker-actions-trigger", ui::localized("picker.actions", "Actions…"))
+                     .key_binding(
+                         KeyBinding::for_action_in(&ToggleActionsMenu, &focus_handle, cx)
+                             .size(rems_from_px(12_f32)),
+--- a/crates/picker/src/picker.rs
++++ b/crates/picker/src/picker.rs
+@@ -221,7 +221,7 @@
+     }
+     fn placeholder_text(&self, _window: &mut Window, _cx: &mut App) -> Arc<str>;
+     fn no_matches_text(&self, _window: &mut Window, _cx: &mut App) -> Option<SharedString> {
+-        Some("No matches".into())
++        Some(ui::localized("sidePanel.noResults", "No matches").into())
+     }
+     fn update_matches(
+         &mut self,
+@@ -1398,14 +1398,14 @@
+                                     &focus_handle,
+                                     cx,
+                                 ))
+-                                .child(Label::new("Select")),
++                                .child(Label::new(ui::localized("picker.select", "Select"))),
+                         )
+                         .child(Divider::vertical())
+                         .child(
+                             h_flex()
+                                 .gap_1()
+                                 .child(KeyBinding::for_action_in(&menu::Confirm, &focus_handle, cx))
+-                                .child(Label::new("Open")),
++                                .child(Label::new(ui::localized("menu.open", "Open"))),
+                         )
+                         .into_any_element()
+                 }))
+--- a/crates/picker/src/render.rs
++++ b/crates/picker/src/render.rs
+@@ -134,7 +134,7 @@
+             .icon_size(IconSize::Small)
+             .toggle_state(active)
+             .tooltip(move |_window, cx| {
+-                Tooltip::for_action_in("Toggle Multi Select", &ToggleMultiSelect, &focus_handle, cx)
++                Tooltip::for_action_in(ui::localized("picker.toggleMultiSelect", "Toggle Multi Select"), &ToggleMultiSelect, &focus_handle, cx)
+             })
+             .on_click(cx.listener(|_, _, window, cx| {
+                 window.dispatch_action(ToggleMultiSelect.boxed_clone(), cx);
+--- a/crates/project_panel/src/project_panel.rs
++++ b/crates/project_panel/src/project_panel.rs
+@@ -1001,7 +1001,7 @@
+                                     true,
+                                     window, cx,
+                                 )
+-                                .detach_and_prompt_err("Failed to open file", window, cx, move |e, _, _| {
++                                .detach_and_prompt_err(ui::localized("projectpanel.failedToOpenFile", "Failed to open file"), window, cx, move |e, _, _| {
+                                     match e.error_code() {
+                                         ErrorCode::Disconnected => if is_via_ssh {
+                                             Some("Disconnected from SSH host".to_string())
+@@ -1014,7 +1014,7 @@
+                                         )),
+                                         // See note in worktree.rs where this error originates. Returning Some in this case prevents
+                                         // the error popup from saying "Try Again", which is a red herring in this case
+-                                        ErrorCode::Internal if e.to_string().contains("File is too large to load") => Some(e.to_string()),
++                                        ErrorCode::Internal if e.to_string().contains(ui::localized("projectpanel.fileIsTooLargeToLoad", "File is too large to load")) => Some(e.to_string()),
+                                         _ => None,
+                                     }
+                                 });
+@@ -1229,6 +1229,7 @@
+             let protected = !is_dir && cx.try_global::<EntryCustomization>()
+                 .is_some_and(|host| (host.protect_filename)(&selected_path));
+             let context_menu = ContextMenu::build(window, cx, |menu, _, cx| {
++                let notebook = cx.has_global::<EntryCustomization>();
+                 let menu = match cx.try_global::<EntryCustomization>() {
+                     Some(custom) => (custom.menu)(menu, &selected_path, cx),
+                     None => menu,
+@@ -1236,17 +1237,17 @@
+                 menu.context(self.focus_handle.clone()).map(|menu| {
+                     if is_read_only {
+                         menu.when(is_markdown, |menu| {
+-                            menu.action("Open Markdown Preview", Box::new(OpenMarkdownPreview))
++                            menu.action(ui::localized("editor.openMarkdownPreview", "Open Markdown Preview"), Box::new(OpenMarkdownPreview))
+                         })
+-                        .when(is_svg, |menu| {
++                        .when(!notebook && is_svg, |menu| {
+                             menu.action("Open SVG Preview", Box::new(OpenSvgPreview))
+                         })
+                         .when(is_dir, |menu| {
+-                            menu.action("Search Inside", Box::new(NewSearchInDirectory))
++                            menu.action(ui::localized("projectpanel.findInFolder", "Search Inside"), Box::new(NewSearchInDirectory))
+                         })
+                     } else {
+-                        menu.action("New File", Box::new(NewFile))
+-                            .action("New Folder", Box::new(NewDirectory))
++                        menu.action(ui::localized("workspace.newFile", "New File"), Box::new(NewFile))
++                            .action(ui::localized("shell.folder", "New Folder"), Box::new(NewDirectory))
+                             .separator()
+                             .when(is_local, |menu| {
+                                 menu.action(
+@@ -1255,52 +1256,52 @@
+                                 )
+                             })
+                             .when(is_local, |menu| {
+-                                menu.action("Open in Default App", Box::new(OpenWithSystem))
++                                menu.action(ui::localized("projectpanel.openInDefaultApp", "Open in Default App"), Box::new(OpenWithSystem))
+                             })
+-                            .action("Open in Terminal", Box::new(OpenInTerminal))
++                            .when(!notebook, |menu| menu.action("Open in Terminal", Box::new(OpenInTerminal)))
+                             .when(is_markdown, |menu| {
+-                                menu.action("Open Markdown Preview", Box::new(OpenMarkdownPreview))
++                                menu.action(ui::localized("editor.openMarkdownPreview", "Open Markdown Preview"), Box::new(OpenMarkdownPreview))
+                             })
+-                            .when(is_svg, |menu| {
++                            .when(!notebook && is_svg, |menu| {
+                                 menu.action("Open SVG Preview", Box::new(OpenSvgPreview))
+                             })
+                             .when(is_dir, |menu| {
+                                 menu.separator()
+-                                    .action("Find in Folder…", Box::new(NewSearchInDirectory))
++                                    .action(ui::localized("projectpanel.findInFolder", "Find in Folder…"), Box::new(NewSearchInDirectory))
+                             })
+                             .when(is_unfoldable, |menu| {
+-                                menu.action("Unfold Directory", Box::new(UnfoldDirectory))
++                                menu.action(ui::localized("projectpanel.unfoldDirectory", "Unfold Directory"), Box::new(UnfoldDirectory))
+                             })
+                             .when(is_foldable, |menu| {
+-                                menu.action("Fold Directory", Box::new(FoldDirectory))
++                                menu.action(ui::localized("projectpanel.foldDirectory", "Fold Directory"), Box::new(FoldDirectory))
+                             })
+-                            .when(should_show_compare, |menu| {
++                            .when(!notebook && should_show_compare, |menu| {
+                                 menu.separator()
+                                     .action("Compare Marked Files", Box::new(CompareMarkedFiles))
+                             })
+                             .separator()
+-                            .action("Cut", Box::new(Cut))
+-                            .action("Copy", Box::new(Copy))
+-                            .when(!protected, |menu| menu.action("Duplicate", Box::new(Duplicate)))
+-                            .action_disabled_when(!has_pasteable_content, "Paste", Box::new(Paste))
++                            .action(ui::localized("shell.cut", "Cut"), Box::new(Cut))
++                            .action(ui::localized("shell.copy", "Copy"), Box::new(Copy))
++                            .when(!protected, |menu| menu.action(ui::localized("sidePanel.duplicate", "Duplicate"), Box::new(Duplicate)))
++                            .action_disabled_when(!has_pasteable_content, ui::localized("shell.paste", "Paste"), Box::new(Paste))
+                             .when(!is_collab, |menu| {
+                                 let can_undo = self.undo_manager.can_undo();
+                                 let can_redo = self.undo_manager.can_redo();
+ 
+-                                menu.action_disabled_when(!can_undo, "Undo", Box::new(Undo))
+-                                    .action_disabled_when(!can_redo, "Redo", Box::new(Redo))
++                                menu.action_disabled_when(!can_undo, ui::localized("shell.undo", "Undo"), Box::new(Undo))
++                                    .action_disabled_when(!can_redo, ui::localized("shell.redo", "Redo"), Box::new(Redo))
+                             })
+                             .when(is_remote, |menu| {
+                                 menu.separator()
+                                     .action("Download...", Box::new(DownloadFromRemote))
+                             })
+                             .separator()
+-                            .action("Copy Path", Box::new(zed_actions::workspace::CopyPath))
++                            .action(ui::localized("tabMenu.copyPath", "Copy Path"), Box::new(zed_actions::workspace::CopyPath))
+                             .action(
+-                                "Copy Relative Path",
++                                ui::localized("workspace.copyRelativePath", "Copy Relative Path"),
+                                 Box::new(zed_actions::workspace::CopyRelativePath),
+                             )
+-                            .when(has_git_repo, |menu| {
++                            .when(!notebook && has_git_repo, |menu| {
+                                 menu.separator()
+                                     .when(!is_dir && self.has_git_changes(entry_id), |menu| {
+                                         menu.action(
+@@ -1328,15 +1329,15 @@
+                                     })
+                             })
+                             .when(!should_hide_rename, |menu| {
+-                                menu.separator().action_disabled_when(protected, "Rename", Box::new(Rename))
++                                menu.separator().action_disabled_when(protected, ui::localized("sidePanel.rename", "Rename"), Box::new(Rename))
+                             })
+                             .when(!is_root && !is_collab, |menu| {
+-                                menu.action("Trash", Box::new(Trash { skip_prompt: false }))
++                                menu.action(ui::localized("projectpanel.moveToTrash", "Trash"), Box::new(Trash { skip_prompt: false }))
+                             })
+                             .when(!is_root, |menu| {
+-                                menu.action("Delete", Box::new(Delete { skip_prompt: false }))
++                                menu.action(ui::localized("sidePanel.delete", "Delete"), Box::new(Delete { skip_prompt: false }))
+                             })
+-                            .when(!is_collab && is_root, |menu| {
++                            .when(!notebook && !is_collab && is_root, |menu| {
+                                 menu.separator()
+                                     .action(
+                                         "Add Folders to Project…",
+@@ -1346,16 +1347,16 @@
+                             })
+                             .when(is_dir && !is_root, |menu| {
+                                 menu.separator()
+-                                    .action("Expand All", Box::new(ExpandSelectedEntryAndChildren))
++                                    .action(ui::localized("sidePanel.expandAll", "Expand All"), Box::new(ExpandSelectedEntryAndChildren))
+                                     .action(
+-                                        "Collapse All",
++                                        ui::localized("sidePanel.collapseAll", "Collapse All"),
+                                         Box::new(CollapseSelectedEntryAndChildren),
+                                     )
+                             })
+                             .when(is_dir && is_root, |menu| {
+                                 menu.separator()
+-                                    .action("Expand All", Box::new(ExpandAllEntries))
+-                                    .action("Collapse All", Box::new(CollapseAllEntries))
++                                    .action(ui::localized("sidePanel.expandAll", "Expand All"), Box::new(ExpandAllEntries))
++                                    .action(ui::localized("sidePanel.collapseAll", "Collapse All"), Box::new(CollapseAllEntries))
+                             })
+                     }
+                 })
+@@ -2123,14 +2124,14 @@
+             let trimmed_filename = filename.trim();
+             if trimmed_filename.is_empty() {
+                 edit_state.validation_state =
+-                    ValidationState::Error("File or directory name cannot be empty.".to_string());
++                    ValidationState::Error(ui::localized("file.emptyName", "File or directory name cannot be empty.").to_string());
+                 cx.notify();
+                 return;
+             }
+ 
+             if trimmed_filename != filename {
+                 edit_state.validation_state = ValidationState::Warning(
+-                    "File or directory name contains leading or trailing whitespace.".to_string(),
++                    ui::localized("file.nameWhitespace", "File or directory name contains leading or trailing whitespace.").to_string(),
+                 );
+                 cx.notify();
+                 return;
+@@ -2139,7 +2140,7 @@
+ 
+             let Ok(filename) = RelPath::from_unix_str(trimmed_filename) else {
+                 edit_state.validation_state = ValidationState::Warning(
+-                    "File or directory name contains leading or trailing whitespace.".to_string(),
++                    ui::localized("file.nameWhitespace", "File or directory name contains leading or trailing whitespace.").to_string(),
+                 );
+                 cx.notify();
+                 return;
+@@ -2174,10 +2175,7 @@
+                     }
+                 };
+                 if already_exists {
+-                    edit_state.validation_state = ValidationState::Error(format!(
+-                        "File or directory '{}' already exists at location. Please choose a different name.",
+-                        filename.as_unix_str()
+-                    ));
++                    edit_state.validation_state = ValidationState::Error(ui::format_message(ui::localized("file.nameExists", "A file or folder named {name} already exists. Choose another name."), &[("name", &filename.as_unix_str())]));
+                     cx.notify();
+                     return;
+                 }
+@@ -2736,7 +2734,7 @@
+ 
+             let answer = if !action.skip_prompt {
+                 let prompt = format!("Discard changes to {}?", MarkdownInlineCode(&file_name));
+-                Some(window.prompt(PromptLevel::Info, &prompt, None, &["Restore", "Cancel"], cx))
++                Some(window.prompt(PromptLevel::Info, &prompt, None, &["Restore", ui::localized("merge.cancel", "Cancel")], cx))
+             } else {
+                 None
+             };
+@@ -2909,51 +2907,24 @@
+     where
+         S: AsRef<str>,
+     {
+-        let (message_start, confirmation_label, detail) = match kind {
+-            RemovalKind::Trash => ("Do you want to trash", "Trash", None),
+-            RemovalKind::Delete => (
+-                "Are you sure you want to permanently delete",
+-                "Delete",
+-                Some("This cannot be undone."),
+-            ),
++        let (template, confirmation_label, detail) = match kind {
++            RemovalKind::Trash => (ui::localized("file.trashConfirm", "Move {name} to the trash?"), ui::localized("projectpanel.moveToTrash", "Trash"), None),
++            RemovalKind::Delete => (ui::localized("file.deleteConfirm", "Permanently delete {name}?"), ui::localized("sidePanel.delete", "Delete"), Some(ui::localized("projectpanel.thisCannotBeUndone", "This cannot be undone."))),
+         };
+-
+-        let mut message = match names {
+-            [name] => format!("{message_start} {}?", MarkdownInlineCode(name.as_ref())),
+-            _ => {
+-                const CUTOFF_POINT: usize = 10;
+-                let mut listed_names = names
+-                    .iter()
+-                    .take(CUTOFF_POINT)
+-                    .map(|name| MarkdownInlineCode(name.as_ref()).to_string())
+-                    .collect::<Vec<_>>();
+-                let omitted_count = names.len().saturating_sub(CUTOFF_POINT);
+-                if omitted_count == 1 {
+-                    listed_names.push(".. 1 file not shown".into());
+-                } else if omitted_count > 1 {
+-                    listed_names.push(format!(".. {omitted_count} files not shown"));
+-                }
+-
+-                format!(
+-                    "{message_start} the following {} files?\n{}",
+-                    names.len(),
+-                    listed_names.join("\n")
+-                )
+-            }
+-        };
+-        match dirty_buffers {
+-            0 => {}
+-            1 if names.len() == 1 => {
+-                message.push_str("\n\nIt has unsaved changes, which will be lost.");
+-            }
+-            1 => {
+-                message.push_str("\n\n1 of these has unsaved changes, which will be lost.");
+-            }
+-            dirty_buffers => {
+-                message.push_str(&format!(
+-                    "\n\n{dirty_buffers} of these have unsaved changes, which will be lost."
+-                ));
+-            }
++        const LIMIT: usize = 10;
++        let mut listed = names.iter().take(LIMIT)
++            .map(|name| MarkdownInlineCode(name.as_ref()).to_string()).collect::<Vec<_>>();
++        if names.len() > LIMIT {
++            listed.push(ui::format_message(ui::localized("file.omitted", "Additional files: {count}"), &[("count", &(names.len() - LIMIT))]));
++        }
++        let mut message = ui::format_message(template, &[("name", &listed.join("\n"))]);
++        if dirty_buffers > 0 {
++            message.push_str("\n\n");
++            if names.len() > 1 {
++                message.push_str(&ui::format_message(ui::localized("file.dirtyCount", "Files with unsaved changes: {count}."), &[("count", &dirty_buffers)]));
++                message.push(' ');
++            }
++            message.push_str(ui::localized("file.lostChanges", "Unsaved changes will be lost."));
+         }
+ 
+         RemovalPrompt {
+@@ -3018,7 +2989,7 @@
+                     PromptLevel::Info,
+                     &prompt.message,
+                     prompt.detail,
+-                    &[prompt.confirmation_label, "Cancel"],
++                    &[prompt.confirmation_label, ui::localized("merge.cancel", "Cancel")],
+                     cx,
+                 ))
+             } else {
+@@ -3103,12 +3074,8 @@
+         failed_count: usize,
+         cx: &mut Context<Self>,
+     ) {
+-        let message = match (trash, total_count) {
+-            (true, 1) => format!("Failed to trash {failed_count} of {total_count} file."),
+-            (true, _) => format!("Failed to trash {failed_count} of {total_count} files."),
+-            (false, 1) => format!("Failed to delete {failed_count} of {total_count} file."),
+-            (false, _) => format!("Failed to delete {failed_count} of {total_count} files."),
+-        };
++        let template = if trash { ui::localized("file.trashFailed", "Files that could not be moved to the Recycle Bin: {failed} of {total}.") } else { ui::localized("file.deleteFailed", "Files that could not be deleted: {failed} of {total}.") };
++        let message = ui::format_message(template, &[("failed", &failed_count), ("total", &total_count)]);
+ 
+         let toast = StatusToast::new(message, cx, |this, _| {
+             this.icon(
+@@ -5187,21 +5154,14 @@
+         cx.spawn_in(window, async move |this, cx| {
+             async move {
+                 for (filename, original_path) in &paths_to_replace {
+-                    let prompt_message = format!(
+-                        concat!(
+-                            "A file or folder with name {} ",
+-                            "already exists in the destination folder. ",
+-                            "Do you want to replace it?"
+-                        ),
+-                        MarkdownInlineCode(filename)
+-                    );
++                    let prompt_message = ui::format_message(ui::localized("file.replaceExisting", "A file or folder named {name} already exists. Replace it?"), &[("name", &MarkdownInlineCode(filename))]);
+                     let answer = cx
+                         .update(|window, cx| {
+                             window.prompt(
+                                 PromptLevel::Info,
+                                 &prompt_message,
+                                 None,
+-                                &["Replace", "Cancel"],
++                                &[ui::localized("menu.replace", "Replace"), ui::localized("merge.cancel", "Cancel")],
+                                 cx,
+                             )
+                         })?
+@@ -6792,7 +6752,7 @@
+                                         Tooltip::with_meta(
+                                             path.to_string_lossy().into_owned(),
+                                             None,
+-                                            "Symbolic Link",
++                                            ui::localized("projectpanel.symbolicLink", "Symbolic Link"),
+                                             cx,
+                                         )
+                                     })
+--- a/crates/search/src/buffer_search.rs
++++ b/crates/search/src/buffer_search.rs
+@@ -119,9 +119,9 @@
+                 .map(|editor: Entity<Editor>| editor.read(cx).has_any_buffer_folded(cx))
+                 .unwrap_or_default();
+             let (icon, tooltip_label) = if is_collapsed {
+-                (IconName::ChevronUpDown, "Expand All Files")
++                (IconName::ChevronUpDown, ui::localized("sidePanel.expandAll", "Expand All Files"))
+             } else {
+-                (IconName::ChevronDownUp, "Collapse All Files")
++                (IconName::ChevronDownUp, ui::localized("sidePanel.collapseAll", "Collapse All Files"))
+             };
+ 
+             let collapse_expand_icon_button = |id| {
+@@ -176,13 +176,17 @@
+         } = self.supported_options(cx);
+ 
+         self.query_editor.update(cx, |query_editor, cx| {
+-            if query_editor.placeholder_text(cx).is_none() {
+-                query_editor.set_placeholder_text("Search…", window, cx);
++            let label = ui::localized("menu.find", "Search…");
++            if query_editor.placeholder_text(cx).as_deref() != Some(label) {
++                query_editor.set_placeholder_text(label, window, cx);
+             }
+         });
+ 
+         self.replacement_editor.update(cx, |editor, cx| {
+-            editor.set_placeholder_text("Replace with…", window, cx);
++            let label = ui::localized("menu.replace", "Replace with…");
++            if editor.placeholder_text(cx).as_deref() != Some(label) {
++                editor.set_placeholder_text(label, window, cx);
++            }
+         });
+ 
+         let mut color_override = None;
+@@ -270,7 +274,7 @@
+                     "buffer-search-bar-toggle",
+                     IconName::Replace,
+                     self.replace_enabled.then_some(ActionButtonState::Toggled),
+-                    "Toggle Replace",
++                    ui::localized("search.toggleReplace", "Toggle Replace"),
+                     &ToggleReplace,
+                     focus_handle.clone(),
+                     cx,
+@@ -296,7 +300,7 @@
+                         let focus_handle = focus_handle.clone();
+                         move |_window, cx| {
+                             Tooltip::for_action_in(
+-                                "Toggle Search Selection",
++                                ui::localized("search.findInSelection", "Toggle Search Selection"),
+                                 &ToggleSelection,
+                                 &focus_handle,
+                                 cx,
+@@ -318,7 +322,7 @@
+                         self.active_match_index
+                             .is_none()
+                             .then_some(ActionButtonState::Disabled),
+-                        "Select Previous Match",
++                        ui::localized("search.previousMatch", "Select Previous Match"),
+                         &SelectPreviousMatch,
+                         query_focus.clone(),
+                         cx,
+@@ -330,7 +334,7 @@
+                         self.active_match_index
+                             .is_none()
+                             .then_some(ActionButtonState::Disabled),
+-                        "Select Next Match",
++                        ui::localized("search.nextMatch", "Select Next Match"),
+                         &SelectNextMatch,
+                         query_focus.clone(),
+                         cx,
+@@ -353,7 +357,7 @@
+                         "buffer-search-nav-button",
+                         IconName::SelectAll,
+                         Default::default(),
+-                        "Select All Matches",
++                        ui::localized("search.selectAllMatches", "Select All Matches"),
+                         &SelectAllMatches,
+                         query_focus.clone(),
+                         cx,
+@@ -367,7 +371,7 @@
+                     "buffer-search",
+                     IconName::Close,
+                     Default::default(),
+-                    "Close Search Bar",
++                    ui::localized("tabMenu.close", "Close Search Bar"),
+                     &Dismiss,
+                     focus_handle.clone(),
+                     cx,
+@@ -403,7 +407,7 @@
+                     "buffer-search-replace-button",
+                     IconName::ReplaceNext,
+                     Default::default(),
+-                    "Replace Next Match",
++                    ui::localized("menu.replace", "Replace Next Match"),
+                     &ReplaceNext,
+                     focus_handle.clone(),
+                     cx,
+@@ -413,7 +417,7 @@
+                     "buffer-search-replace-button",
+                     IconName::ReplaceAll,
+                     Default::default(),
+-                    "Replace All Matches",
++                    ui::localized("search.replaceAll", "Replace All Matches"),
+                     &ReplaceAll,
+                     focus_handle,
+                     cx,
+@@ -460,7 +464,7 @@
+                                 "buffer-search",
+                                 IconName::Close,
+                                 Default::default(),
+-                                "Close Search Bar",
++                                ui::localized("tabMenu.close", "Close Search Bar"),
+                                 &Dismiss,
+                                 focus_handle.clone(),
+                                 cx,
+--- a/crates/search/src/project_search.rs
++++ b/crates/search/src/project_search.rs
+@@ -1,6 +1,6 @@
+ use crate::{
+-    BufferSearchBar, EXCLUDE_PLACEHOLDER, FocusSearch, HighlightKey, INCLUDE_PLACEHOLDER,
+-    NextHistoryQuery, PreviousHistoryQuery, REPLACE_PLACEHOLDER, ReplaceAll, ReplaceNext,
++    BufferSearchBar, FocusSearch, HighlightKey,
++    NextHistoryQuery, PreviousHistoryQuery, replace_placeholder, ReplaceAll, ReplaceNext,
+     SearchOption, SearchOptions, SearchSource, SelectNextMatch, SelectPreviousMatch,
+     ToggleCaseSensitive, ToggleIncludeIgnored, ToggleRegex, ToggleReplace, ToggleWholeWord,
+     buffer_search::Deploy,
+@@ -1066,18 +1066,18 @@
+ 
+             let heading_text = match model.search_state {
+                 SearchState::Running { .. } if model.search_state.no_results_so_far() => {
+-                    "No Results"
++                    ui::localized("search.noResults", "No Results")
+                 }
+                 SearchState::Running {
+                     activity: SearchActivity::WaitingForScan,
+                     ..
+-                } => "Loading project…",
++                } => ui::localized("search.loading", "Loading project…"),
+                 SearchState::Running {
+                     activity: SearchActivity::Searching,
+                     ..
+-                } => "Searching…",
+-                SearchState::Completed(SearchCompletion::NoResults) => "No Results",
+-                _ => "Search All Files",
++                } => ui::localized("sidePanel.searching", "Searching…"),
++                SearchState::Completed(SearchCompletion::NoResults) => ui::localized("search.noResults", "No Results"),
++                _ => ui::localized("search.findInFiles", "Search All Files"),
+             };
+ 
+             let heading_text = div()
+@@ -1087,7 +1087,7 @@
+             let page_content: Option<AnyElement> = match model.search_state {
+                 SearchState::Idle => Some(self.landing_text_minor(cx).into_any_element()),
+                 _ if model.search_state.no_results_so_far() => Some(
+-                    Label::new("No results found in this project for the provided query")
++                    Label::new(ui::localized("search.noResultsFoundInThisProjectForTheProvidedQuery", "No results found in this project for the provided query"))
+                         .size(LabelSize::Small)
+                         .into_any_element(),
+                 ),
+@@ -1132,7 +1132,7 @@
+             .is_empty()
+             .not()
+             .then(|| query_text.into())
+-            .or_else(|| Some("Project Search".into()))
++            .or_else(|| Some(ui::localized("search.findInFiles", "Project Search").into()))
+     }
+ 
+     fn act_as_type<'a>(
+@@ -1176,7 +1176,7 @@
+ 
+         last_query
+             .filter(|query| !query.is_empty())
+-            .unwrap_or_else(|| "Project Search".into())
++            .unwrap_or_else(|| ui::localized("search.findInFiles", "Project Search").into())
+     }
+ 
+     fn telemetry_event_text(&self) -> Option<&'static str> {
+@@ -1539,7 +1539,7 @@
+ 
+         let query_editor = cx.new(|cx| {
+             let mut editor = Editor::auto_height(1, 4, window, cx);
+-            editor.set_placeholder_text("Search all files…", window, cx);
++            editor.set_placeholder_text(ui::localized("search.findInFiles", "Search all files…"), window, cx);
+             editor.set_use_autoclose(false);
+             editor.set_use_selection_highlight(false);
+             editor.set_text(query_text, window, cx);
+@@ -1600,7 +1600,7 @@
+         ));
+         let replacement_editor = cx.new(|cx| {
+             let mut editor = Editor::auto_height(1, 4, window, cx);
+-            editor.set_placeholder_text(REPLACE_PLACEHOLDER, window, cx);
++            editor.set_placeholder_text(replace_placeholder(), window, cx);
+             if let Some(text) = replacement_text {
+                 editor.set_text(text, window, cx);
+             }
+@@ -1635,7 +1635,7 @@
+ 
+         let included_files_editor = cx.new(|cx| {
+             let mut editor = Editor::single_line(window, cx);
+-            editor.set_placeholder_text(INCLUDE_PLACEHOLDER, window, cx);
++            editor.set_placeholder_text(ui::localized("search.includePaths", "Files to include (e.g. **/*.md)"), window, cx);
+ 
+             editor
+         });
+@@ -1650,7 +1650,7 @@
+ 
+         let excluded_files_editor = cx.new(|cx| {
+             let mut editor = Editor::single_line(window, cx);
+-            editor.set_placeholder_text(EXCLUDE_PLACEHOLDER, window, cx);
++            editor.set_placeholder_text(ui::localized("search.excludePaths", "Files to exclude (e.g. **/*.log)"), window, cx);
+ 
+             editor
+         });
+@@ -1935,11 +1935,11 @@
+             let should_prompt_to_save = !skip_save_on_close && !will_autosave && is_dirty;
+ 
+             let should_search = if should_prompt_to_save {
+-                let options = &["Save", "Don't Save", "Cancel"];
++                let options = &[ui::localized("menu.save", "Save"), "Don't Save", ui::localized("merge.cancel", "Cancel")];
+                 let result_channel = this.update_in(cx, |_, window, cx| {
+                     window.prompt(
+                         gpui::PromptLevel::Warning,
+-                        "Project search buffer contains unsaved edits. Do you want to save it?",
++                        ui::localized("search.projectSearchBufferContainsUnsavedEditsDoYouWantToSaveIt", "Project search buffer contains unsaved edits. Do you want to save it?"),
+                         None,
+                         options,
+                         cx,
+@@ -2516,16 +2516,16 @@
+             .gap_1()
+             .child(
+                 Label::new(if EditorSettings::get_global(cx).search.search_on_type {
+-                    "Start typing to search. For more options:"
++                    ui::localized("search.startTypingToSearchForMoreOptions", "Start typing to search. For more options:")
+                 } else {
+-                    "Hit enter to search. For more options:"
++                    ui::localized("search.hitEnterToSearchForMoreOptions", "Hit enter to search. For more options:")
+                 })
+                 .color(Color::Muted)
+                 .mb_2(),
+             )
+             .child(render_landing_action_button(
+                 "filter-paths",
+-                "Include/exclude specific paths",
++                ui::localized("search.includeExcludeSpecificPaths", "Include/exclude specific paths"),
+                 IconName::Filter,
+                 &ToggleFilters,
+                 focus_handle.clone(),
+@@ -2534,7 +2534,7 @@
+             ))
+             .child(render_landing_action_button(
+                 "find-replace",
+-                "Find and replace",
++                ui::localized("search.findAndReplace", "Find and replace"),
+                 IconName::Replace,
+                 &ToggleReplace,
+                 focus_handle.clone(),
+@@ -2543,7 +2543,7 @@
+             ))
+             .child(render_landing_action_button(
+                 "regex",
+-                "Match with regex",
++                ui::localized("sidePanel.useRegex", "Match with regex"),
+                 IconName::Regex,
+                 &ToggleRegex,
+                 focus_handle.clone(),
+@@ -2552,7 +2552,7 @@
+             ))
+             .child(render_landing_action_button(
+                 "match-case",
+-                "Match case",
++                ui::localized("sidePanel.matchCase", "Match case"),
+                 IconName::CaseSensitive,
+                 &ToggleCaseSensitive,
+                 focus_handle.clone(),
+@@ -2561,7 +2561,7 @@
+             ))
+             .child(render_landing_action_button(
+                 "match-whole-words",
+-                "Match whole words",
++                ui::localized("sidePanel.matchWholeWord", "Match whole words"),
+                 IconName::WholeWord,
+                 &ToggleWholeWord,
+                 focus_handle,
+@@ -3036,6 +3036,15 @@
+         let Some(search) = self.active_project_search.clone() else {
+             return div().into_any_element();
+         };
++        let view = search.read(cx);
++        let inputs = [(view.query_editor.clone(), ui::localized("search.findInFiles", "Search all files…")), (view.replacement_editor.clone(), replace_placeholder()), (view.included_files_editor.clone(), ui::localized("search.includePaths", "Files to include (e.g. **/*.md)")), (view.excluded_files_editor.clone(), ui::localized("search.excludePaths", "Files to exclude (e.g. **/*.log)"))];
++        for (input, label) in inputs {
++            input.update(cx, |editor, cx| {
++                if editor.placeholder_text(cx).as_deref() != Some(label) {
++                    editor.set_placeholder_text(label, window, cx);
++                }
++            });
++        }
+         let search = search.read(cx);
+         let focus_handle = search.focus_handle(cx);
+ 
+@@ -3132,7 +3141,7 @@
+                     .active_match_index
+                     .is_none()
+                     .then_some(ActionButtonState::Disabled),
+-                "Select Previous Match",
++                ui::localized("search.previousMatch", "Select Previous Match"),
+                 &SelectPreviousMatch,
+                 query_focus.clone(),
+                 cx,
+@@ -3145,7 +3154,7 @@
+                     .active_match_index
+                     .is_none()
+                     .then_some(ActionButtonState::Disabled),
+-                "Select Next Match",
++                ui::localized("search.nextMatch", "Select Next Match"),
+                 &SelectNextMatch,
+                 query_focus.clone(),
+                 cx,
+@@ -3178,7 +3187,7 @@
+                     )
+                     .when(limit_reached, |this| {
+                         this.tooltip(Tooltip::text(
+-                            "Search Limits Reached\nTry narrowing your search",
++                            ui::localized("search.limitReached", "Search limit reached. Try narrowing your search."),
+                         ))
+                     }),
+             );
+@@ -3190,7 +3199,7 @@
+                 IconButton::new("project-search-filter-button", IconName::Filter)
+                     .shape(IconButtonShape::Square)
+                     .tooltip(|_window, cx| {
+-                        Tooltip::for_action("Toggle Filters", &ToggleFilters, cx)
++                        Tooltip::for_action(ui::localized("search.toggleFilters", "Toggle Filters"), &ToggleFilters, cx)
+                     })
+                     .on_click(cx.listener(|this, _, window, cx| {
+                         this.toggle_filters(window, cx);
+@@ -3205,7 +3214,7 @@
+                         let focus_handle = focus_handle.clone();
+                         move |_window, cx| {
+                             Tooltip::for_action_in(
+-                                "Toggle Filters",
++                                ui::localized("search.toggleFilters", "Toggle Filters"),
+                                 &ToggleFilters,
+                                 &focus_handle,
+                                 cx,
+@@ -3220,7 +3229,7 @@
+                     .as_ref()
+                     .map(|search| search.read(cx).replace_enabled)
+                     .and_then(|enabled| enabled.then_some(ActionButtonState::Toggled)),
+-                "Toggle Replace",
++                ui::localized("search.toggleReplace", "Toggle Replace"),
+                 &ToggleReplace,
+                 focus_handle.clone(),
+                 cx,
+@@ -3231,9 +3240,9 @@
+         let is_collapsed = search.results_editor.read(cx).has_any_buffer_folded(cx);
+ 
+         let (icon, tooltip_label) = if is_collapsed {
+-            (IconName::ChevronUpDown, "Expand All Search Results")
++            (IconName::ChevronUpDown, ui::localized("sidePanel.expandAll", "Expand All Search Results"))
+         } else {
+-            (IconName::ChevronDownUp, "Collapse All Search Results")
++            (IconName::ChevronDownUp, ui::localized("sidePanel.collapseAll", "Collapse All Search Results"))
+         };
+ 
+         let expand_button = IconButton::new("project-search-collapse-expand", icon)
+@@ -3274,7 +3283,7 @@
+                     "project-search-replace-button",
+                     IconName::ReplaceNext,
+                     is_search_underway.then_some(ActionButtonState::Disabled),
+-                    "Replace Next Match",
++                    ui::localized("menu.replace", "Replace Next Match"),
+                     &ReplaceNext,
+                     focus_handle.clone(),
+                     cx,
+@@ -3284,7 +3293,7 @@
+                     "project-search-replace-button",
+                     IconName::ReplaceAll,
+                     Default::default(),
+-                    "Replace All Matches",
++                    ui::localized("search.replaceAll", "Replace All Matches"),
+                     &ReplaceAll,
+                     focus_handle,
+                     cx,
+@@ -3323,7 +3332,7 @@
+                     IconButton::new("project-search-opened-only", IconName::FolderSearch)
+                         .shape(IconButtonShape::Square)
+                         .toggle_state(self.is_opened_only_enabled(cx))
+-                        .tooltip(Tooltip::text("Only Search Open Files"))
++                        .tooltip(Tooltip::text(ui::localized("search.searchOnlyInOpenEditors", "Only Search Open Files")))
+                         .on_click(cx.listener(|this, _, window, cx| {
+                             this.toggle_opened_only(window, cx);
+                         })),
+--- a/crates/search/src/search.rs
++++ b/crates/search/src/search.rs
+@@ -79,9 +79,7 @@
+     Backwards,
+ }
+ 
+-const REPLACE_PLACEHOLDER: &str = "Replace in project…";
+-const INCLUDE_PLACEHOLDER: &str = "Include: e.g. src/**/*.rs";
+-const EXCLUDE_PLACEHOLDER: &str = "Exclude: e.g. vendor/*, *.lock";
++fn replace_placeholder() -> &'static str { ui::localized("search.replaceInProject", "Replace in project…") }
+ 
+ pub enum SearchSource<'a, 'b> {
+     /// Dispatches the toggle action from the button's focus handle. Only use this when the
+@@ -109,12 +107,12 @@
+ 
+     pub fn label(&self) -> &'static str {
+         match self {
+-            SearchOption::WholeWord => "Match Whole Words",
+-            SearchOption::CaseSensitive => "Match Case Sensitivity",
+-            SearchOption::IncludeIgnored => "Also search files ignored by configuration",
+-            SearchOption::Regex => "Use Regular Expressions",
+-            SearchOption::OneMatchPerLine => "One Match Per Line",
+-            SearchOption::Backwards => "Search Backwards",
++            SearchOption::WholeWord => ui::localized("sidePanel.matchWholeWord", "Match Whole Words"),
++            SearchOption::CaseSensitive => ui::localized("sidePanel.matchCase", "Match Case Sensitivity"),
++            SearchOption::IncludeIgnored => ui::localized("search.alsoSearchFilesIgnoredByConfiguration", "Also search files ignored by configuration"),
++            SearchOption::Regex => ui::localized("sidePanel.useRegex", "Use Regular Expressions"),
++            SearchOption::OneMatchPerLine => ui::localized("search.oneMatchPerLine", "One Match Per Line"),
++            SearchOption::Backwards => ui::localized("search.searchBackwards", "Search Backwards"),
+         }
+     }
+ 
+@@ -248,7 +246,7 @@
+         };
+         workspace.update(cx, |workspace, cx| {
+             workspace.show_toast(
+-                Toast::new(notification_id.clone(), "No more matches").autohide(),
++                Toast::new(notification_id.clone(), ui::localized("search.noMoreMatches", "No more matches")).autohide(),
+                 cx,
+             );
+         })
+--- a/crates/search/src/search_bar.rs
++++ b/crates/search/src/search_bar.rs
+@@ -92,7 +92,7 @@
+             .border_r_1()
+             .border_color(cx.theme().colors().border)
+             .bg(cx.theme().colors().text_accent.opacity(0.05))
+-            .child(Label::new("Find in Results").color(Color::Muted)),
++            .child(Label::new(ui::localized("search.findInResults", "Find in Results")).color(Color::Muted)),
+     )
+ }
+ 
+--- a/crates/search/src/search_status_button.rs
++++ b/crates/search/src/search_status_button.rs
+@@ -31,18 +31,18 @@
+             IconButton::new("project-search-indicator", SEARCH_ICON)
+                 .square_size(gpui::px(20.)).icon_size(IconSize::Small)
+                 .tab_index(0isize)
+-                .aria_label("Project Search")
++                .aria_label(ui::localized("search.findInFiles", "Project Search"))
+                 .tooltip(move |_window, cx| {
+                     if let Some(focus_handle) = &focus_handle {
+                         Tooltip::for_action_in(
+-                            "Project Search",
++                            ui::localized("search.findInFiles", "Project Search"),
+                             &workspace::DeploySearch::default(),
+                             focus_handle,
+                             cx,
+                         )
+                     } else {
+                         Tooltip::for_action(
+-                            "Project Search",
++                            ui::localized("search.findInFiles", "Project Search"),
+                             &workspace::DeploySearch::default(),
+                             cx,
+                         )
+--- a/crates/tab_switcher/src/tab_switcher.rs
++++ b/crates/tab_switcher/src/tab_switcher.rs
+@@ -740,11 +740,11 @@
+     }
+ 
+     fn placeholder_text(&self, _window: &mut Window, _cx: &mut App) -> Arc<str> {
+-        "Search all tabs…".into()
++        ui::localized("tabswitcher.searchAllTabs", "Search all tabs…").into()
+     }
+ 
+     fn no_matches_text(&self, _window: &mut Window, _cx: &mut App) -> Option<SharedString> {
+-        Some("No tabs".into())
++        Some(ui::localized("tabswitcher.noTabs", "No tabs").into())
+     }
+ 
+     fn match_count(&self) -> usize {
+@@ -889,7 +889,7 @@
+                 IconButton::new("close_tab", IconName::Close)
+                     .icon_size(IconSize::Small)
+                     .icon_color(indicator_color)
+-                    .tooltip(Tooltip::for_action_title("Close", &CloseSelectedItem))
++                    .tooltip(Tooltip::for_action_title(ui::localized("tabMenu.close", "Close"), &CloseSelectedItem))
+                     .on_click(cx.listener(move |picker, _, window, cx| {
+                         cx.stop_propagation();
+                         picker.delegate.close_item_at(ix, window, cx);
+--- a/crates/theme_selector/src/theme_selector.rs
++++ b/crates/theme_selector/src/theme_selector.rs
+@@ -383,7 +383,7 @@
+     }
+ 
+     fn placeholder_text(&self, _window: &mut Window, _cx: &mut App) -> Arc<str> {
+-        "Select Theme...".into()
++        ui::localized("themeselector.selectColorTheme", "Select Theme...").into()
+     }
+ 
+     fn match_count(&self) -> usize {
+@@ -532,6 +532,9 @@
+         _: &mut Window,
+         cx: &mut Context<Picker<Self>>,
+     ) -> Option<gpui::AnyElement> {
++        if cx.has_global::<workspace::EditorFrame>() {
++            return None;
++        }
+         Some(
+             h_flex()
+                 .p_2()
+@@ -541,7 +544,7 @@
+                 .border_t_1()
+                 .border_color(cx.theme().colors().border_variant)
+                 .child(
+-                    Button::new("docs", "View Theme Docs")
++                    Button::new("docs", ui::localized("themeselector.viewThemeDocs", "View Theme Docs"))
+                         .end_icon(
+                             Icon::new(IconName::ArrowUpRight)
+                                 .size(IconSize::Small)
+@@ -552,7 +555,7 @@
+                         })),
+                 )
+                 .child(
+-                    Button::new("more-themes", "Install Themes").on_click(cx.listener({
++                    Button::new("more-themes", ui::localized("themeselector.installAdditionalColorThemes", "Install Themes")).on_click(cx.listener({
+                         move |_, _, window, cx| {
+                             window.dispatch_action(
+                                 Box::new(Extensions {
+--- a/crates/ui/src/ui.rs
++++ b/crates/ui/src/ui.rs
+@@ -18,3 +18,39 @@
+ pub use prelude::*;
+ pub use styles::*;
+ pub use traits::animation_ext::*;
++
++/// Host translations apply only at explicit UI call sites.
++static TRANSLATOR: std::sync::OnceLock<fn(&'static str) -> Option<&'static str>> = std::sync::OnceLock::new();
++
++pub fn set_translator(translate: fn(&'static str) -> Option<&'static str>) {
++    let _ = TRANSLATOR.set(translate);
++}
++
++pub fn localized(key: &'static str, english: &'static str) -> &'static str {
++    TRANSLATOR.get().and_then(|translate| translate(key)).unwrap_or(english)
++}
++
++/// Substitute named fields once. A file name can itself contain braces.
++pub fn format_message(template: &str, fields: &[(&str, &dyn std::fmt::Display)]) -> String {
++    use std::fmt::Write;
++    let mut text = String::new();
++    let mut rest = template;
++    while let Some((prefix, after)) = rest.split_once('{') {
++        text.push_str(prefix);
++        let Some((name, tail)) = after.split_once('}') else {
++            text.push('{');
++            rest = after;
++            break;
++        };
++        if let Some((_, value)) = fields.iter().find(|(key, _)| *key == name) {
++            write!(text, "{value}").expect("writing to a String");
++        } else {
++            text.push('{');
++            text.push_str(name);
++            text.push('}');
++        }
++        rest = tail;
++    }
++    text.push_str(rest);
++    text
++}
+--- a/crates/ui/src/utils.rs
++++ b/crates/ui/src/utils.rs
+@@ -48,7 +48,7 @@
+     if cfg!(target_os = "macos") && !is_remote {
+         "Reveal in Finder"
+     } else if cfg!(target_os = "windows") && !is_remote {
+-        "Reveal in File Explorer"
++        crate::localized("file.revealInFileExplorer", "Reveal in File Explorer")
+     } else {
+         "Reveal in File Manager"
+     }
+--- a/crates/workspace/src/notifications.rs
++++ b/crates/workspace/src/notifications.rs
+@@ -375,7 +375,7 @@
+                                             "copy-description",
+                                             request.message.clone(),
+                                         )
+-                                        .tooltip_label("Copy Description"),
++                                        .tooltip_label(ui::localized("shell.copy", "Copy Description")),
+                                     )
+                                     .child(
+                                         IconButton::new(close_id, close_icon)
+@@ -384,14 +384,14 @@
+                                                     Tooltip::with_meta(
+                                                         "Suppress",
+                                                         Some(&SuppressNotification),
+-                                                        "Click to close",
++                                                        ui::localized("tabMenu.close", "Click to close"),
+                                                         cx,
+                                                     )
+                                                 } else {
+                                                     Tooltip::with_meta(
+                                                         "Close",
+                                                         Some(&menu::Cancel),
+-                                                        "Suppress with shift-click",
++                                                        ui::localized("notifications.suppress", "Suppress with shift-click"),
+                                                         cx,
+                                                     )
+                                                 }
+@@ -849,7 +849,7 @@
+                     )
+                     .icon_size(IconSize::XSmall)
+                     .icon_color(Color::Muted),
+-                    Tooltip::text("More Options"),
++                    Tooltip::text(ui::localized("notifications.moreActions", "More Options")),
+                 )
+                 .menu(move |window, cx| {
+                     let entries = entries.clone();
+@@ -1060,7 +1060,7 @@
+                 .when_some(copy_text, |el, text| {
+                     el.child(
+                         CopyButton::new("copy-notification-message", text)
+-                            .tooltip_label("Copy Message"),
++                            .tooltip_label(ui::localized("shell.copy", "Copy Message")),
+                     )
+                 })
+                 .when(show_close_button, |el| {
+@@ -1071,14 +1071,14 @@
+                                     Tooltip::with_meta(
+                                         "Suppress",
+                                         Some(&SuppressNotification),
+-                                        "Click to Close",
++                                        ui::localized("tabMenu.close", "Click to Close"),
+                                         cx,
+                                     )
+                                 } else if show_suppress_button {
+                                     Tooltip::with_meta(
+                                         "Close",
+                                         Some(&menu::Cancel),
+-                                        "Shift-click to Suppress",
++                                        ui::localized("notifications.suppress", "Shift-click to Suppress"),
+                                         cx,
+                                     )
+                                 } else {
+--- a/crates/workspace/src/pane.rs
++++ b/crates/workspace/src/pane.rs
+@@ -1992,15 +1992,11 @@
+                 let filename = project_item
+                     .project_path(cx)
+                     .and_then(|path| path.path.file_name().map(ToOwned::to_owned));
+-                file_names.insert(filename.unwrap_or("untitled".to_string()));
++                file_names.insert(filename.unwrap_or_else(|| ui::localized("file.untitled", "Untitled").to_string()));
+             });
+         }
+         if file_names.len() > 6 {
+-            format!(
+-                "{}\n.. and {} more",
+-                file_names.iter().take(5).join("\n"),
+-                file_names.len() - 5
+-            )
++            format!("{}\n{}", file_names.iter().take(5).join("\n"), ui::format_message(ui::localized("file.omitted", "Additional files: {count}"), &[("count", &(file_names.len() - 5))]))
+         } else {
+             file_names.into_iter().join("\n")
+         }
+@@ -2065,9 +2061,9 @@
+                     let detail = Self::file_names_for_prompt(&mut dirty_items.iter(), cx);
+                     window.prompt(
+                         PromptLevel::Warning,
+-                        "Do you want to save changes to the following files?",
++                        ui::localized("file.saveMany", "Do you want to save changes to the following files?"),
+                         Some(&detail),
+-                        &["Save all", "Discard all", "Cancel"],
++                        &[ui::localized("workspace.saveAll", "Save all"), ui::localized("workspace.discardAll", "Discard all"), ui::localized("merge.cancel", "Cancel")],
+                         cx,
+                     )
+                 })?;
+@@ -2116,9 +2112,9 @@
+                                 );
+                                 window.prompt(
+                                     PromptLevel::Warning,
+-                                    &format!("Unable to save file: {err}"),
++                                    &ui::format_message(ui::localized("file.saveFailed", "Unable to save file: {error}"), &[("error", &err)]),
+                                     Some(&detail),
+-                                    &["Close Without Saving", "Cancel"],
++                                    &[ui::localized("workspace.donTSave", "Close Without Saving"), ui::localized("merge.cancel", "Cancel")],
+                                     cx,
+                                 )
+                             })?;
+@@ -2318,9 +2314,9 @@
+         save_intent: SaveIntent,
+         cx: &mut AsyncWindowContext,
+     ) -> Result<bool> {
+-        const CONFLICT_MESSAGE: &str = "This file has changed on disk since you started editing it. Do you want to overwrite it?";
+-
+-        const DELETED_MESSAGE: &str = "This file has been deleted on disk since you started editing it. Do you want to recreate it?";
++        let conflict_message = ui::localized("file.overwriteChanged", "This file has changed on disk since you started editing it. Do you want to overwrite it?");
++
++        let deleted_message = ui::localized("file.recreateDeleted", "This file has been deleted on disk since you started editing it. Do you want to recreate it?");
+ 
+         if save_intent != SaveIntent::SaveAs && cx.update(|_, cx| {
+             matches!(item.managed_autosave(cx), Some(crate::item::ManagedAutosave::PendingEmpty))
+@@ -2397,9 +2393,9 @@
+                     pane.activate_item(item_ix, true, true, window, cx);
+                     window.prompt(
+                         PromptLevel::Warning,
+-                        DELETED_MESSAGE,
++                        deleted_message,
+                         None,
+-                        &["Save", "Close", "Cancel"],
++                        &[ui::localized("menu.save", "Save"), ui::localized("tabMenu.close", "Close"), ui::localized("merge.cancel", "Cancel")],
+                         cx,
+                     )
+                 })?;
+@@ -2432,9 +2428,9 @@
+                     pane.activate_item(item_ix, true, true, window, cx);
+                     window.prompt(
+                         PromptLevel::Warning,
+-                        CONFLICT_MESSAGE,
++                        conflict_message,
+                         None,
+-                        &["Overwrite", "Discard Edits", "Cancel"],
++                        &[ui::localized("workspace.overwrite", "Overwrite"), ui::localized("workspace.discardEdits", "Discard Edits"), ui::localized("merge.cancel", "Cancel")],
+                         cx,
+                     )
+                 })?;
+@@ -2480,7 +2476,7 @@
+                                 PromptLevel::Warning,
+                                 &prompt,
+                                 None,
+-                                &["Save", "Don't Save", "Cancel"],
++                                &[ui::localized("menu.save", "Save"), ui::localized("workspace.donTSave", "Don't Save"), ui::localized("merge.cancel", "Cancel")],
+                                 cx,
+                             ))
+                         } else {
+@@ -2985,13 +2981,13 @@
+                 .tooltip(move |_, cx| {
+                     if toggleable {
+                         Tooltip::with_meta(
+-                            "Unlock Tab",
++                            ui::localized("workspace.unlockTab", "Unlock Tab"),
+                             None,
+-                            "This will make this tab editable",
++                            ui::localized("workspace.thisWillMakeThisTabEditable", "This will make this tab editable"),
+                             cx,
+                         )
+                     } else {
+-                        Tooltip::with_meta("Locked Tab", None, "This tab is read-only", cx)
++                        Tooltip::with_meta(ui::localized("workspace.lockedTab", "Locked Tab"), None, ui::localized("workspace.thisTabIsReadOnly", "This tab is read-only"), cx)
+                     }
+                 })
+                 .on_click(cx.listener(move |pane, _, window, cx| {
+@@ -3102,7 +3098,7 @@
+                 let end_slot_tooltip_text: &'static str;
+                 let end_slot = if is_pinned {
+                     end_slot_action = &TogglePinTab;
+-                    end_slot_tooltip_text = "Unpin Tab";
++                    end_slot_tooltip_text = ui::localized("notes.unpin", "Unpin Tab");
+                     IconButton::new("unpin tab", IconName::Pin)
+                         .shape(IconButtonShape::Square)
+                         .icon_color(Color::Muted)
+@@ -3116,7 +3112,7 @@
+                         save_intent: None,
+                         close_pinned: false,
+                     };
+-                    end_slot_tooltip_text = "Close Tab";
++                    end_slot_tooltip_text = ui::localized("shell.close", "Close Tab");
+                     match show_close_button {
+                         ShowCloseButton::Always => IconButton::new("close tab", IconName::Close),
+                         ShowCloseButton::Hover => {
+@@ -3169,7 +3165,7 @@
+                             } else {
+                                 this.tooltip(move |_, cx| {
+                                     let text = text.clone();
+-                                    Tooltip::with_meta(text, None, "Read-Only Tab", cx)
++                                    Tooltip::with_meta(text, None, ui::localized("workspace.readOnlyTab", "Read-Only Tab"), cx)
+                                 })
+                             }
+                         }
+@@ -3261,7 +3257,7 @@
+                     if let Some(pane) = pane.upgrade() {
+                         menu = menu
+                             .entry(
+-                                "Close",
++                                ui::localized("tabMenu.close", "Close"),
+                                 Some(Box::new(close_active_item_action)),
+                                 window.handler_for(&pane, move |pane, window, cx| {
+                                     pane.close_item_by_id(item_id, SaveIntent::Close, window, cx)
+@@ -3269,7 +3265,7 @@
+                                 }),
+                             )
+                             .item(ContextMenuItem::Entry(
+-                                ContextMenuEntry::new("Close Others")
++                                ContextMenuEntry::new(ui::localized("tabMenu.closeOthers", "Close Others"))
+                                     .action(Box::new(close_inactive_items_action.clone()))
+                                     .disabled(total_items == 1)
+                                     .handler(window.handler_for(&pane, move |pane, window, cx| {
+@@ -3285,7 +3281,7 @@
+                             // We make this optional, instead of using disabled as to not overwhelm the context menu unnecessarily
+                             .extend(has_multibuffer_items.then(|| {
+                                 ContextMenuItem::Entry(
+-                                    ContextMenuEntry::new("Close Multibuffers")
++                                    ContextMenuEntry::new(ui::localized("workspace.closeMultibuffers", "Close Multibuffers"))
+                                         .action(Box::new(close_multibuffers_action.clone()))
+                                         .handler(window.handler_for(
+                                             &pane,
+@@ -3302,7 +3298,7 @@
+                             }))
+                             .separator()
+                             .item(ContextMenuItem::Entry(
+-                                ContextMenuEntry::new("Close Left")
++                                ContextMenuEntry::new(ui::localized("workspace.closeEditorsToTheLeftInGroup", "Close Left"))
+                                     .action(Box::new(close_items_to_the_left_action.clone()))
+                                     .disabled(!has_items_to_left)
+                                     .handler(window.handler_for(&pane, move |pane, window, cx| {
+@@ -3316,7 +3312,7 @@
+                                     })),
+                             ))
+                             .item(ContextMenuItem::Entry(
+-                                ContextMenuEntry::new("Close Right")
++                                ContextMenuEntry::new(ui::localized("tabMenu.closeToRight", "Close Right"))
+                                     .action(Box::new(close_items_to_the_right_action.clone()))
+                                     .disabled(!has_items_to_right)
+                                     .handler(window.handler_for(&pane, move |pane, window, cx| {
+@@ -3331,7 +3327,7 @@
+                             ))
+                             .separator()
+                             .item(ContextMenuItem::Entry(
+-                                ContextMenuEntry::new("Close Clean")
++                                ContextMenuEntry::new(ui::localized("tabMenu.closeSaved", "Close Clean"))
+                                     .action(Box::new(close_clean_items_action.clone()))
+                                     .disabled(!has_clean_items)
+                                     .handler(window.handler_for(&pane, move |pane, window, cx| {
+@@ -3344,7 +3340,7 @@
+                                     })),
+                             ))
+                             .entry(
+-                                "Close All",
++                                ui::localized("workspace.closeAll", "Close All"),
+                                 Some(Box::new(close_all_items_action.clone())),
+                                 window.handler_for(&pane, move |pane, window, cx| {
+                                     pane.close_all_items(&close_all_items_action, window, cx)
+@@ -3356,7 +3352,7 @@
+                             menu.separator().map(|this| {
+                                 if is_pinned {
+                                     this.entry(
+-                                        "Unpin Tab",
++                                        ui::localized("notes.unpin", "Unpin Tab"),
+                                         Some(TogglePinTab.boxed_clone()),
+                                         window.handler_for(&pane, move |pane, window, cx| {
+                                             pane.unpin_tab_at(ix, window, cx);
+@@ -3364,7 +3360,7 @@
+                                     )
+                                 } else {
+                                     this.entry(
+-                                        "Pin Tab",
++                                        ui::localized("notes.pin", "Pin Tab"),
+                                         Some(TogglePinTab.boxed_clone()),
+                                         window.handler_for(&pane, move |pane, window, cx| {
+                                             pane.pin_tab_at(ix, window, cx);
+@@ -3376,9 +3372,9 @@
+ 
+                         if can_toggle_read_only && capability != Capability::ReadOnly {
+                             let read_only_label = if capability.editable() {
+-                                "Make Tab Read-Only"
++                                ui::localized("workspace.makeTabReadOnly", "Make Tab Read-Only")
+                             } else {
+-                                "Make Tab Editable"
++                                ui::localized("workspace.makeTabEditable", "Make Tab Editable")
+                             };
+                             menu = menu.separator().entry(
+                                 read_only_label,
+@@ -3419,7 +3415,7 @@
+                             let parent_abs_path = entry_abs_path
+                                 .as_deref()
+                                 .and_then(|abs_path| Some(abs_path.parent()?.to_path_buf()));
+-                            let has_git_repo = project_path.as_ref().is_some_and(|project_path| {
++                            let has_git_repo = !cx.has_global::<crate::EditorFrame>() && project_path.as_ref().is_some_and(|project_path| {
+                                 pane.read(cx).project.upgrade().is_some_and(|project| {
+                                     project
+                                         .read(cx)
+@@ -3452,7 +3448,7 @@
+                                 .separator()
+                                 .when_some(entry_abs_path, |menu, abs_path| {
+                                     menu.entry(
+-                                        "Copy Path",
++                                        ui::localized("tabMenu.copyPath", "Copy Path"),
+                                         Some(Box::new(zed_actions::workspace::CopyPath)),
+                                         window.handler_for(&pane, move |_, _, cx| {
+                                             cx.write_to_clipboard(ClipboardItem::new_string(
+@@ -3463,7 +3459,7 @@
+                                 })
+                                 .when_some(relative_path, |menu, relative_path| {
+                                     menu.entry(
+-                                        "Copy Relative Path",
++                                        ui::localized("workspace.copyRelativePath", "Copy Relative Path"),
+                                         Some(Box::new(zed_actions::workspace::CopyRelativePath)),
+                                         window.handler_for(&pane, move |this, _, cx| {
+                                             let Some(project) = this.project.upgrade() else {
+@@ -3546,7 +3542,7 @@
+                                 .map(pin_tab_entries)
+                                 .when(visible_in_project_panel, |menu| {
+                                     menu.entry(
+-                                        "Reveal In Project Panel",
++                                        ui::localized("workspace.revealInProjectPanel", "Reveal In Project Panel"),
+                                         Some(Box::new(RevealInProjectPanel::default())),
+                                         window.handler_for(&pane, move |pane, _, cx| {
+                                             pane.project
+@@ -3559,7 +3555,7 @@
+                                         }),
+                                     )
+                                 })
+-                                .when_some(parent_abs_path, |menu, parent_abs_path| {
++                                .when_some(parent_abs_path.filter(|_| !cx.has_global::<crate::EditorFrame>()), |menu, parent_abs_path| {
+                                     menu.entry(
+                                         "Open in Terminal",
+                                         Some(Box::new(OpenInTerminal)),
+@@ -3628,7 +3624,7 @@
+                 let focus_handle = focus_handle.clone();
+                 move |window, cx| {
+                     Tooltip::for_action_in(
+-                        "Go Back",
++                        ui::localized("workspace.goBack", "Go Back"),
+                         &GoBack,
+                         &window.focused(cx).unwrap_or_else(|| focus_handle.clone()),
+                         cx,
+@@ -3651,7 +3647,7 @@
+                 let focus_handle = focus_handle.clone();
+                 move |window, cx| {
+                     Tooltip::for_action_in(
+-                        "Go Forward",
++                        ui::localized("workspace.goForward", "Go Forward"),
+                         &GoForward,
+                         &window.focused(cx).unwrap_or_else(|| focus_handle.clone()),
+                         cx,
+@@ -4464,16 +4460,16 @@
+             PopoverMenu::new("pane-tab-bar-popover-menu")
+                 .trigger_with_tooltip(
+                     IconButton::new("plus", IconName::Plus).icon_size(IconSize::Small),
+-                    Tooltip::text("New…"),
++                    Tooltip::text(ui::localized("menu.new", "New…")),
+                 )
+                 .anchor(Anchor::TopRight)
+                 .with_handle(pane.new_item_context_menu_handle.clone())
+                 .menu(move |window, cx| {
+                     Some(ContextMenu::build(window, cx, |menu, _, _| {
+-                        menu.action("New File", NewFile.boxed_clone())
+-                            .action("Open File", ToggleFileFinder::default().boxed_clone())
++                        menu.action(ui::localized("workspace.newFile", "New File"), NewFile.boxed_clone())
++                            .action(ui::localized("workspace.openFile", "Open File"), ToggleFileFinder::default().boxed_clone())
+                             .separator()
+-                            .action("Search Project", DeploySearch::default().boxed_clone())
++                            .action(ui::localized("search.findInFiles", "Search Project"), DeploySearch::default().boxed_clone())
+                             .action("Search Symbols", ToggleProjectSymbols.boxed_clone())
+                             .separator()
+                             .action("New Terminal", NewTerminal::default().boxed_clone())
+@@ -4490,7 +4486,7 @@
+                     IconButton::new("split", IconName::Split)
+                         .icon_size(IconSize::Small)
+                         .disabled(!can_clone && !can_split_move),
+-                    Tooltip::text("Split Pane"),
++                    Tooltip::text(ui::localized("split.menu", "Split Pane")),
+                 )
+                 .anchor(Anchor::TopRight)
+                 .with_handle(pane.split_item_context_menu_handle.clone())
+@@ -4498,15 +4494,15 @@
+                     ContextMenu::build(window, cx, |menu, _, _| {
+                         let mode = SplitMode::MovePane;
+                         if can_split_move {
+-                            menu.action("Split Right", SplitRight { mode }.boxed_clone())
+-                                .action("Split Left", SplitLeft { mode }.boxed_clone())
+-                                .action("Split Up", SplitUp { mode }.boxed_clone())
+-                                .action("Split Down", SplitDown { mode }.boxed_clone())
++                            menu.action(ui::localized("shell.split", "Split Right"), SplitRight { mode }.boxed_clone())
++                                .action(ui::localized("split.left", "Split Left"), SplitLeft { mode }.boxed_clone())
++                                .action(ui::localized("split.top", "Split Up"), SplitUp { mode }.boxed_clone())
++                                .action(ui::localized("split.bottom", "Split Down"), SplitDown { mode }.boxed_clone())
+                         } else {
+-                            menu.action("Split Right", SplitRight::default().boxed_clone())
+-                                .action("Split Left", SplitLeft::default().boxed_clone())
+-                                .action("Split Up", SplitUp::default().boxed_clone())
+-                                .action("Split Down", SplitDown::default().boxed_clone())
++                            menu.action(ui::localized("shell.split", "Split Right"), SplitRight::default().boxed_clone())
++                                .action(ui::localized("split.left", "Split Left"), SplitLeft::default().boxed_clone())
++                                .action(ui::localized("split.top", "Split Up"), SplitUp::default().boxed_clone())
++                                .action(ui::localized("split.bottom", "Split Down"), SplitDown::default().boxed_clone())
+                         }
+                     })
+                     .into()
+@@ -4523,7 +4519,7 @@
+                 }))
+                 .tooltip(move |_window, cx| {
+                     Tooltip::for_action(
+-                        if zoomed { "Zoom Out" } else { "Zoom In" },
++                        if zoomed { ui::localized("pane.zoomOut", "Zoom Out") } else { ui::localized("pane.zoomIn", "Zoom In") },
+                         &ToggleZoom,
+                         cx,
+                     )
+@@ -5191,12 +5187,9 @@
+     match path {
+         Some(path) => {
+             let path = truncate_and_remove_front(&path, 80);
+-            format!(
+-                "{} contains unsaved edits. Do you want to save it?",
+-                MarkdownInlineCode(path.as_str())
+-            )
+-        }
+-        None => "This buffer contains unsaved edits. Do you want to save it?".to_string(),
++            ui::format_message(ui::localized("file.saveChanges", "Save changes to {name}?"), &[("name", &MarkdownInlineCode(path.as_str()))])
++        }
++        None => ui::localized("file.saveUntitled", "This buffer contains unsaved edits. Do you want to save it?").to_string(),
+     }
+ }
+ 
+--- a/crates/workspace/src/status_bar.rs
++++ b/crates/workspace/src/status_bar.rs
+@@ -126,7 +126,7 @@
+             // steps through them, and arrow keys move between them once focus is
+             // inside.
+             .role(Role::Toolbar)
+-            .aria_label("Status bar")
++            .aria_label(ui::localized("shell.status", "Status bar"))
+             .tab_group()
+             .on_key_down(
+                 cx.listener(|status_bar, event: &gpui::KeyDownEvent, window, cx| {
+--- a/crates/workspace/src/workspace.rs
++++ b/crates/workspace/src/workspace.rs
+@@ -3903,7 +3903,7 @@
+                             PromptLevel::Warning,
+                             "Do you want to leave the current call?",
+                             None,
+-                            &["Close window and hang up", "Cancel"],
++                            &["Close window and hang up", ui::localized("merge.cancel", "Cancel")],
+                             cx,
+                         )
+                     })?;
+@@ -4149,9 +4149,9 @@
+                         );
+                         window.prompt(
+                             PromptLevel::Warning,
+-                            "Do you want to save all changes in the following files?",
++                            ui::localized("file.saveMany", "Do you want to save all changes in the following files?"),
+                             Some(&detail),
+-                            &["Save all", "Discard all", "Cancel"],
++                            &[ui::localized("workspace.saveAll", "Save all"), ui::localized("workspace.discardAll", "Discard all"), ui::localized("merge.cancel", "Cancel")],
+                             cx,
+                         )
+                     })?;
+@@ -9354,7 +9354,7 @@
+         div()
+             .id("editor-region")
+             .role(gpui::Role::Main)
+-            .aria_label("Editor")
++            .aria_label(ui::localized("settings.layout", "Editor"))
+             .when(window.is_a11y_active(), |this| {
+                 this.track_focus(&self.region_focus_handles.editor)
+             })
+@@ -10256,7 +10256,7 @@
+                         .track_focus(&self.titlebar_focus_handle)
+                         .tab_group()
+                         .role(gpui::Role::Toolbar)
+-                        .aria_label("Title bar")
++                        .aria_label(ui::localized("workspace.titleBar", "Title bar"))
+                         .on_key_down(cx.listener(
+                             |workspace, event: &gpui::KeyDownEvent, window, cx| {
+                                 if event.keystroke.modifiers.modified() {
+@@ -11168,7 +11168,7 @@
+                         PromptLevel::Warning,
+                         "Do you want to switch channels?",
+                         Some("Leaving this call will unshare your current project."),
+-                        &["Yes, Join Channel", "Cancel"],
++                        &["Yes, Join Channel", ui::localized("merge.cancel", "Cancel")],
+                         cx,
+                     )
+                 })?
+@@ -12501,7 +12501,7 @@
+                     PromptLevel::Info,
+                     "Are you sure you want to restart?",
+                     None,
+-                    &["Restart", "Cancel"],
++                    &["Restart", ui::localized("merge.cancel", "Cancel")],
+                     cx,
+                 )
+             })
+@@ -14000,7 +14000,7 @@
+             w.prepare_to_close(CloseIntent::CloseWindow, window, cx)
+         });
+         cx.executor().run_until_parked();
+-        cx.simulate_prompt_answer("Cancel"); // cancel save all
++        cx.simulate_prompt_answer(ui::localized("merge.cancel", "Cancel")); // cancel save all
+         cx.executor().run_until_parked();
+         assert!(!cx.has_pending_prompt());
+         assert!(!task.await.unwrap());
+@@ -14083,7 +14083,7 @@
+             .unwrap();
+ 
+         // User cancels the save prompt from workspace B
+-        cx.simulate_prompt_answer("Cancel");
++        cx.simulate_prompt_answer(ui::localized("merge.cancel", "Cancel"));
+         cx.run_until_parked();
+ 
+         // Window should still exist because workspace B's close was cancelled
+@@ -14160,7 +14160,7 @@
+             .unwrap();
+ 
+         // Cancel the prompt — user stays on workspace B.
+-        cx.simulate_prompt_answer("Cancel");
++        cx.simulate_prompt_answer(ui::localized("merge.cancel", "Cancel"));
+         cx.run_until_parked();
+         let removed = remove_task.await.unwrap();
+         assert!(!removed, "removal should have been cancelled");
+@@ -14322,7 +14322,7 @@
+         cx.executor().run_until_parked();
+ 
+         assert!(cx.has_pending_prompt());
+-        cx.simulate_prompt_answer("Cancel");
++        cx.simulate_prompt_answer(ui::localized("merge.cancel", "Cancel"));
+         cx.executor().run_until_parked();
+ 
+         assert!(!workspace.read_with(cx, |workspace, _| workspace.removing));
+@@ -14573,7 +14573,7 @@
+         cx.executor().run_until_parked();
+ 
+         assert!(cx.has_pending_prompt());
+-        cx.simulate_prompt_answer("Save all");
++        cx.simulate_prompt_answer(ui::localized("workspace.saveAll", "Save all"));
+ 
+         cx.executor().run_until_parked();
+ 
+@@ -14730,7 +14730,7 @@
+ 
+         // With best-effort close, cancelling item 1 keeps it open but items 4
+         // and (3,4) still close since their entries exist in left pane.
+-        cx.simulate_prompt_answer("Cancel");
++        cx.simulate_prompt_answer(ui::localized("merge.cancel", "Cancel"));
+         close.await;
+ 
+         right_pane.read_with(cx, |pane, _| {
+@@ -14764,7 +14764,7 @@
+         // But we can only save whole items, so saving (2,3) for entry 3 includes 2.
+         // assert!(!details.contains("2.txt"));
+ 
+-        cx.simulate_prompt_answer("Save all");
++        cx.simulate_prompt_answer(ui::localized("workspace.saveAll", "Save all"));
+         cx.executor().run_until_parked();
+         close.await;
+ 

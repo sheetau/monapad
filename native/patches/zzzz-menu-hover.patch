@@ -1,0 +1,111 @@
+--- a/crates/ui/src/components/context_menu.rs
++++ b/crates/ui/src/components/context_menu.rs
+@@ -307,6 +307,7 @@
+     submenu_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+     submenu_depth: usize,
+     submenu_trigger_mouse_down: bool,
++    submenu_close_timer: Option<gpui::Task<()>>,
+     content_focus_handle: Option<FocusHandle>,
+     ignore_blur_until: Option<Instant>,
+     /// When set to true, the next on_focus_in callback will not automatically
+@@ -442,6 +443,7 @@
+                     submenu_bounds: Rc::new(Cell::new(None)),
+                     submenu_depth: 0,
+                     submenu_trigger_mouse_down: false,
++                    submenu_close_timer: None,
+                     content_focus_handle: None,
+                     ignore_blur_until: None,
+                     suppress_focus_selection: !window.is_a11y_enabled(),
+@@ -486,6 +488,7 @@
+                 submenu_bounds: Rc::new(Cell::new(None)),
+                 submenu_depth: self.submenu_depth,
+                 submenu_trigger_mouse_down: false,
++                submenu_close_timer: None,
+                 content_focus_handle: None,
+                 ignore_blur_until: None,
+                 suppress_focus_selection: !window.is_a11y_enabled(),
+@@ -1418,6 +1421,7 @@
+                 submenu_bounds: Rc::new(Cell::new(None)),
+                 submenu_depth: parent_depth + 1,
+                 submenu_trigger_mouse_down: false,
++                submenu_close_timer: None,
+                 content_focus_handle: None,
+                 ignore_blur_until: None,
+                 suppress_focus_selection: !window.is_a11y_enabled(),
+@@ -1426,6 +1430,29 @@
+             menu = (builder)(menu, window, cx);
+             menu
+         })
++    }
++
++    fn defer_submenu_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
++        self.submenu_close_timer = Some(cx.spawn_in(window, async move |this, cx| {
++            cx.background_executor().timer(Duration::from_millis(100)).await;
++            let _ = cx.update(|window, cx| {
++                let _ = this.update(cx, |menu, cx| {
++                    let SubmenuState::Open(open) = &menu.submenu_state else { return };
++                    let pointer = window.mouse_position();
++                    let inside = |bounds: &Bounds<Pixels>| bounds.contains(&pointer);
++                    if menu.submenu_trigger_bounds.borrow().get(&open.item_index).is_some_and(inside)
++                        || menu.padded_submenu_bounds().as_ref().is_some_and(inside) {
++                        return;
++                    }
++                    let focused = open.entity.read(cx).focus_handle.contains_focused(window, cx);
++                    menu.close_submenu(true, cx);
++                    if focused {
++                        menu.suppress_focus_selection = true;
++                        window.focus(&menu.focus_handle, cx);
++                    }
++                });
++            });
++        }));
+     }
+ 
+     fn close_submenu(&mut self, clear_selection: bool, cx: &mut Context<Self>) {
+@@ -1448,6 +1475,7 @@
+         window: &mut Window,
+         cx: &mut Context<Self>,
+     ) {
++        self.submenu_close_timer = None;
+         // If the submenu is already open for this item, don't recreate it.
+         if matches!(
+             &self.submenu_state,
+@@ -1723,11 +1751,7 @@
+                         && this.hover_target != HoverTarget::Submenu
+                         && !mouse_in_submenu_zone
+                     {
+-                        this.close_submenu(false, cx);
+-                        this.clear_selected();
+-                        this.suppress_focus_selection = true;
+-                        window.focus(&this.focus_handle, cx);
+-                        cx.notify();
++                        this.defer_submenu_close(window, cx);
+                     }
+                 }
+             }))
+@@ -2062,7 +2086,7 @@
+ 
+                                 if let SubmenuState::Open(open_submenu) = &this.submenu_state {
+                                     if open_submenu.item_index != ix {
+-                                        this.close_submenu(false, cx);
++                                        this.defer_submenu_close(window, cx);
+                                     }
+                                 }
+                             }
+@@ -2113,7 +2137,7 @@
+                                                 if !parent.padded_submenu_bounds().is_some_and(
+                                                     |bounds| bounds.contains(&mouse_pos),
+                                                 ) {
+-                                                    parent.close_submenu(true, cx);
++                                                    parent.defer_submenu_close(window, cx);
+                                                 }
+                                             }
+                                         });
+@@ -2304,6 +2328,7 @@
+             submenu_bounds: Rc::new(Cell::new(None)),
+             submenu_depth: 0,
+             submenu_trigger_mouse_down: false,
++            submenu_close_timer: None,
+             content_focus_handle: None,
+             ignore_blur_until: None,
+             suppress_focus_selection: !window.is_a11y_enabled(),

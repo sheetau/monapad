@@ -1,0 +1,75 @@
+--- a/crates/project_panel/src/project_panel.rs
++++ b/crates/project_panel/src/project_panel.rs
+@@ -679,6 +679,12 @@
+     drag_over: Hsla,
+     marked: Hsla,
+     focused: Hsla,
++}
++
++impl ItemColors {
++    fn notebook_hover(&self, host: &EntryCustomization) -> Hsla {
++        self.default.blend(self.hover.opacity(host.row_hover_opacity))
++    }
+ }
+ 
+ fn get_item_color(is_sticky: bool, cx: &App) -> ItemColors {
+@@ -6266,7 +6272,7 @@
+         let bg_hover_color = if is_marked {
+             bg_color
+         } else if let Some(host) = host {
+-            item_colors.default.blend(item_colors.hover.opacity(host.row_hover_opacity))
++            item_colors.notebook_hover(host)
+         } else {
+             item_colors.hover
+         };
+@@ -6558,6 +6564,8 @@
+                     ))
+                     .on_drag(dragged_selection, {
+                         let panel = cx.entity().downgrade();
++                        let note_title = note_name.clone();
++                        let drag_icon = icon.clone();
+                         let active_component =
+                             self.state.ancestors.get(&entry_id).and_then(|ancestors| {
+                                 ancestors.active_component(&details.filename)
+@@ -6571,12 +6579,11 @@
+                                     cx.notify();
+                                 }).ok();
+                             }
+-                            let filename = active_component
+-                                .as_ref()
+-                                .unwrap_or_else(|| &details.filename);
++                            let filename = note_title.as_ref().or(active_component.as_ref())
++                                .unwrap_or(&details.filename);
+                             cx.new(|_| DraggedProjectEntryView {
+                                 chevron: details.chevron.clone(),
+-                                icon: details.icon.clone(),
++                                icon: drag_icon.clone(),
+                                 filename: filename.clone(),
+                                 click_offset,
+                                 selection: selection.active_selection,
+@@ -8368,7 +8375,11 @@
+                     .py_1()
+                     .px_2()
+                     .rounded_lg()
+-                    .bg(cx.theme().colors().background)
++                    .bg(if let Some(host) = cx.try_global::<EntryCustomization>() {
++                        get_item_color(false, cx).notebook_hover(host)
++                    } else {
++                        cx.theme().colors().background
++                    })
+                     .map(|this| {
+                         if self.selections.len() > 1 && self.selections.contains(&self.selection) {
+                             this.child(Label::new(format!("{} entries", self.selections.len())))
+@@ -8380,10 +8391,10 @@
+                                         this.child(Icon::from_path(chevron))
+                                     })
+                                     .when_some(self.icon.clone(), |this, icon| {
+-                                        this.child(Icon::from_path(icon))
++                                        this.child(Icon::from_path(icon).when(cx.has_global::<EntryCustomization>(), |icon| icon.color(Color::Muted)))
+                                     }),
+                             )
+-                            .child(Label::new(self.filename.clone()))
++                            .child(Label::new(self.filename.clone()).when_some(cx.try_global::<EntryCustomization>(), |label, host| label.size(host.label_size)))
+                         }
+                     }),
+             )

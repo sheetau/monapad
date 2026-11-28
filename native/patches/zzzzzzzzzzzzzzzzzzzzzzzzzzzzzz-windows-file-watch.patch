@@ -1,0 +1,33 @@
+--- a/crates/worktree/src/worktree.rs
++++ b/crates/worktree/src/worktree.rs
+@@ -510,7 +510,12 @@
+ 
+         let fs_case_sensitive = fs.is_case_sensitive().await;
+ 
+-        let root_file_handle = if metadata.as_ref().is_some() {
++        // A persistent Windows handle prevents an external editor from replacing
++        // a single-file root. Track that document by path across replacements.
++        let root_file_handle = if metadata
++            .as_ref()
++            .is_some_and(|meta| !cfg!(windows) || meta.is_dir)
++        {
+             fs.open_handle(&abs_path)
+                 .await
+                 .with_context(|| {
+@@ -4981,6 +4986,16 @@
+         let root_path = self.state.lock().await.snapshot.abs_path.clone();
+         let root_canonical_path = match self.fs.canonicalize(root_path.as_path()).await {
+             Ok(path) => path,
++            // Let the usual entry scanner report deletion at the original path,
++            // then pick up a later recreation through the same watch.
++            Err(error)
++                if cfg!(windows)
++                    && self.is_single_file
++                    && error.downcast_ref::<std::io::Error>()
++                        .is_some_and(|err| err.kind() == std::io::ErrorKind::NotFound) =>
++            {
++                root_path.as_path().to_path_buf()
++            }
+             Err(error) => {
+                 self.report_root_moved_or_deleted(&root_path, &error).await;
+                 return;

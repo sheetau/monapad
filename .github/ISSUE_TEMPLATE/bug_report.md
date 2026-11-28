@@ -21,7 +21,7 @@ If applicable, add screenshots to help explain your problem.
 **Desktop (please complete the following information):**
 
 - OS: [e.g. Windows 10 22H2]
-- App version [e.g. v1.2.0]
+- App version [e.g. v2.0.0]
 
 **Additional context**
 Add any other context about the problem here.

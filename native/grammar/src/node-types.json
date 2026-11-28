@@ -1,0 +1,258 @@
+[
+  {
+    "type": "body",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "inline_code",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "document",
+    "named": true,
+    "root": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "body",
+          "named": true
+        },
+        {
+          "type": "fenced_block",
+          "named": true
+        },
+        {
+          "type": "heading_one",
+          "named": true
+        },
+        {
+          "type": "heading_three",
+          "named": true
+        },
+        {
+          "type": "heading_two",
+          "named": true
+        },
+        {
+          "type": "list",
+          "named": true
+        },
+        {
+          "type": "quote",
+          "named": true
+        },
+        {
+          "type": "subtext",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "fenced_block",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "close_fence",
+          "named": true
+        },
+        {
+          "type": "code_body",
+          "named": true
+        },
+        {
+          "type": "open_fence",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "heading_one",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "heading_one_marker",
+          "named": true
+        },
+        {
+          "type": "line_text",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "heading_three",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "heading_three_marker",
+          "named": true
+        },
+        {
+          "type": "line_text",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "heading_two",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "heading_two_marker",
+          "named": true
+        },
+        {
+          "type": "line_text",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "list",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "body",
+          "named": true
+        },
+        {
+          "type": "bullet",
+          "named": true
+        },
+        {
+          "type": "number",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "quote",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "line_text",
+          "named": true
+        },
+        {
+          "type": "quote_marker",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "subtext",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "line_text",
+          "named": true
+        },
+        {
+          "type": "subtext_marker",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "\n",
+    "named": false
+  },
+  {
+    "type": "`",
+    "named": false
+  },
+  {
+    "type": "bullet",
+    "named": true
+  },
+  {
+    "type": "close_fence",
+    "named": true
+  },
+  {
+    "type": "code_body",
+    "named": true
+  },
+  {
+    "type": "heading_one_marker",
+    "named": true
+  },
+  {
+    "type": "heading_three_marker",
+    "named": true
+  },
+  {
+    "type": "heading_two_marker",
+    "named": true
+  },
+  {
+    "type": "inline_code",
+    "named": true
+  },
+  {
+    "type": "line_text",
+    "named": true
+  },
+  {
+    "type": "number",
+    "named": true
+  },
+  {
+    "type": "open_fence",
+    "named": true
+  },
+  {
+    "type": "quote_marker",
+    "named": true
+  },
+  {
+    "type": "subtext_marker",
+    "named": true
+  }
+]

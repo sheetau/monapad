@@ -12,88 +12,56 @@
 
 **The text editor that thinks like a code editor**
 
-Built on Monaco, the editor engine used in VSCode, Monapad brings familiar editing tools to everyday writing. Its text-focused language combines lightweight syntax highlighting and heading-based folding to keep long documents readable without requiring Markdown formatting.
+Built in Rust with GPUI, Monapad is a lightweight Windows text editor designed for everyday writing. It brings code-editor capabilities and readability to plain text, complete with a custom language crafted specifically for prose.
 
 [Download for Windows](https://github.com/sheetau/monapad/releases/latest)
 
-## Features:
+## Features
 
-- A clean interface with responsive, Chromium-style tabs.
-- VSCode-style editing, including search and replace, multi-cursor editing, and familiar keyboard shortcuts.
-- Split View for side-by-side or top-and-bottom editing.
-- Diff View to compare your working copy with the file on disk.
-- Text-focused syntax highlighting and folding:
-  - Highlighted headings (`#`, `##`, and `###`), with heading- and indentation-based folding.
-  - Subtle subtext for lines starting with `-# `.
-  - Highlighted markers for bulleted and numbered lists.
-  - Italic quote lines starting with `> `.
-  - Inline highlighting with single backticks and lightly highlighted, foldable fenced code blocks.
-- A side panel with built-in Notes and global search across all open tabs and notes.
-- Markdown syntax highlighting.
-- [Custom CSS and Themes](https://github.com/sheetau/monapad/blob/main/CONTRIBUTING.md#how-to-setup-custom-theme), including compatible themes from installed VSCode extensions.
-- Share the current note with another device using a temporary local QR code or link.
-- Autosave and crash recovery for unsaved edits.
-- Optional session restoration for all windows, the last active window, or none, including unsaved tabs and split layouts.
-- Optional Japanese word segmentation using Kuromoji.
+- Drag tabs between windows, or split a pane to work on two passages side by side.
+- Edit with multiple cursors, find and replace text, or jump to a file with the keyboard.
+- Write headings with `#`, `##` and `###`. Fold a section, mark a list, or start a line with `-# ` for quieter subtext.
+- Keep notes in the sidebar. Monapad names a new note from its first line and saves it as you type.
+- Preview Markdown as you write and format lists and tables on demand.
+- Compare your working copy with the file on disk. When both have changed, merge the edits and review the result before saving.
+- Share the current note with a phone on the same network. Scan the temporary QR code to read the note, follow a link, or copy the full text.
+- Use Japanese word selection and choose from five built-in color themes.
 
-<div style="display: flex; gap: 1%; margin-bottom: 1%;">
-  <img src="screenshots/monapad_ss_onyx.png?raw=true" alt="Onyx" style="width: 49.5%;">
-  <img src="screenshots/monapad_ss_dark.png?raw=true" alt="Dark" style="width: 49.5%;">
-</div>
-<div style="display: flex; gap: 1%;">
-  <img src="screenshots/monapad_ss_ash.png?raw=true" alt="Ash" style="width: 49.5%;">
-  <img src="customthemes/ayu/preview.png?raw=true" alt="Ayu" style="width: 49.5%;">
+<div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px;">
+  <img src="screenshots/monapad_ss_onyx.png" alt="Onyx" style="width: 100%;">
+  <img src="screenshots/monapad_ss_dark.png" alt="Dark" style="width: 100%;">
+  <img src="screenshots/monapad_ss_ash.png" alt="Ash" style="width: 100%;">
+  <img src="screenshots/monapad_ss_ayu.png" alt="Ayu" style="width: 100%;">
 </div>
 
-## Downloads:
+## Downloads
 
-Download the latest **Monapad-Setup-x.x.x.exe** from [Releases](https://github.com/sheetau/monapad/releases/latest). Read the [Privacy Policy](PRIVACY.md) for information about data handling.
+Download **Monapad-Setup-2.0.0.exe** from [Releases](https://github.com/sheetau/monapad/releases/latest). The [Privacy Policy](PRIVACY.md) explains how Monapad stores and shares notes.
 
-> ⚠️ Since this app is not code-signed yet, Windows SmartScreen may show a warning when launching the installer, especially while the download count is still low.
-> If you see the warning, click “More info” and then “Run anyway” to proceed with the installation.
-> This is expected behavior and the warning will disappear over time as the app gains reputation.
+## Shortcuts
 
-## Shortcuts:
+| Operation                                                       | Shortcut                       |
+| --------------------------------------------------------------- | ------------------------------ |
+| New tab / window                                                | Ctrl+T / Ctrl+N                |
+| Open / save / save as                                           | Ctrl+O / Ctrl+S / Ctrl+Shift+S |
+| New Note (or draft when Notes are the default) / save as a Note | Ctrl+Alt+T / Ctrl+Alt+S        |
+| Reopen the last closed tab                                      | Ctrl+Shift+T                   |
+| Split right / above                                             | Ctrl+\ / Ctrl+K then Ctrl+\    |
+| Move the active tab into its own window                         | Ctrl+Alt+N                     |
+| Search / replace / project search                               | Ctrl+F / Ctrl+H / Ctrl+Shift+F |
+| File finder / command palette                                   | Ctrl+P / Ctrl+Shift+P          |
+| Compare the working copy with disk                              | Ctrl+Alt+D                     |
+| Toggle heading levels 1–3 / subtext                             | Ctrl+Shift+1–3 / Ctrl+/        |
+| Show or hide the sidebar                                        | Ctrl+B                         |
+| Open settings in the sidebar                                    | Ctrl+,                         |
 
-- Ctrl+T to create new tab.
-- Ctrl+Shift+T to reopen recently closed tab.
-- Ctrl+W to close current tab.
-- Middle-click on a tab to close it.
-- Ctrl(+Shift)+Tab to switch between tabs.
-- Ctrl+Num(1-9) to quickly switch to specified tab.
-- Ctrl+"+/-" or "mouse wheel" for zooming. Ctrl+0 to reset zooming to default.
-- Ctrl+Click to open link.
-- Ctrl+/ to toggle subtext on current line.
-- Ctrl+Shift+Num(1-3) to toggle heading 1-3 on current line.
-- Ctrl+F/H to find & replace.
-- Ctrl+Shift+F to open global search view.
-- Ctrl+G to go to a specific line.
-- Ctrl+Shift+O to go to a specific heading.
-- Ctrl+P to go to a specific file.
-- Ctrl+Shift+P or F1 to open command list.
-- Ctrl+B to toggle the side panel.
-- Ctrl+Alt+D to toggle Diff View.
-- `Ctrl+\` to split the current tab to the right.
-- `Ctrl+K`, then `Ctrl+\` to split the current tab above.
-- Ctrl+, to open settings.
-- F11 to toggle full screen.
+## Custom Themes
 
-For more editor shortcuts, check the command list or refer to the sections **Basic editing**, **Search and replace**, and **Multi-cursor and selection** in [this link](https://code.visualstudio.com/shortcuts/keyboard-shortcuts-windows.pdf).
+Choose a built-in theme in Settings, or select **Open themes folder** and add your own theme JSON there. Each entry in `themes` appears in the picker under its own `name`. See the [theme guide](CONTRIBUTING.md#themes) and the [built-in theme sources](native/assets/themes/) for examples.
 
-## Custom Themes:
+## Contributing
 
-- [Ayu Theme](https://github.com/sheetau/monapad/tree/main/customthemes/ayu/README.md) [[sheeta](https://github.com/sheetau)]
-- [Ink Theme](https://github.com/sheetau/monapad/tree/main/customthemes/ink/README.md) [[sheeta](https://github.com/sheetau)]
-
-To use custom themes, download CSS file from the above list or from [official repository](https://github.com/sheetau/monapad/tree/main/customthemes) and place it to themes folder that can be opened from the settings in the app.
-
-Monapad also detects compatible themes from installed VSCode extensions and lists them under Menu > Themes. Extension folders are detected automatically; additional search locations can be specified by editing `vscode-theme-paths.txt` in Monapad's themes folder and restarting the app.
-
-Click [here](https://github.com/sheetau/monapad/blob/main/CONTRIBUTING.md#how-to-setup-custom-theme) to see how to setup and submit your own custom themes.
-
-## Contributing:
-
-Monapad is open source and we welcome contributions; see the [Contributing Guidelines](https://github.com/sheetau/monapad/blob/main/CONTRIBUTING.md) for custom theme submissions and translations. Report bugs or submit feature requests [here](https://github.com/sheetau/monapad/issues).
+We welcome theme and translation contributions. See the [contributing guide](CONTRIBUTING.md), or [open an issue](https://github.com/sheetau/monapad/issues) to report a bug or request a feature.
 
 - Localization Contributors:
   - [zh-CN][Chinese]: [kazepu](https://github.com/kazepu)
@@ -102,13 +70,6 @@ Monapad is open source and we welcome contributions; see the [Contributing Guide
   - [it-IT][Italian]: [Dikaios](https://github.com/zDikaios)
   - [es-ES][Spanish]: [Dikaios](https://github.com/zDikaios)
 
-## Dependencies and References
+## License
 
-- [Electron Builder](https://github.com/electron-userland/electron-builder)
-- [Webpack](https://github.com/webpack/webpack)
-- [Monaco Editor](https://github.com/microsoft/monaco-editor)
-- [Visual Studio Code](https://github.com/microsoft/vscode)
-- [i18next](https://github.com/i18next/i18next)
-- [font-list](https://github.com/oldj/node-font-list)
-- [Kuromoji.js](https://github.com/takuyaa/kuromoji.js/)
-- [qrcode](https://github.com/soldair/node-qrcode)
+Monapad is licensed under [GPL-3.0-or-later](LICENSE). The [native development guide](native/README.md) explains how to build the Windows release from source.

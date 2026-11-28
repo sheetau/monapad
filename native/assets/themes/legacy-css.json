@@ -1,0 +1,244 @@
+{
+  "defaults": {
+    "blockQuote": "editorText",
+    "blockQuoteStyle": "italic",
+    "bulletPoint": "highlight",
+    "codeBlock": "#63829b",
+    "codeBlockFence": "#3b414d",
+    "color1": "#121214",
+    "color2": "#1a1a1e",
+    "color3": "#242429",
+    "editorText": "#b6b9bf",
+    "grayOut": "#565b66",
+    "heading1": "highlight",
+    "heading2": "#a0bfd9",
+    "heading3": "editorText",
+    "highlight": "#569cd6",
+    "inlineCode": "warn",
+    "lineNumber": "#565b6680",
+    "match": "#d18616a1",
+    "numberList": "highlight",
+    "selection": "#569cd644",
+    "subText": "grayOut",
+    "transparent": "#00000000",
+    "warn": "#cf5d6e",
+    "vscode-editor-selectionBackground": "selection",
+    "vscode-editor-findMatchBackground": "match",
+    "vscode-editorLineNumber-foreground": "#565b6680",
+    "vscode-scrollbarSlider-background": "#565b6638",
+    "vscode-scrollbarSlider-hoverBackground": "#565b665a",
+    "btnHighlight": "#3074ac",
+    "vscode-editor-background": "color1",
+    "vscode-editor-foreground": "editorText",
+    "vscode-editor-lineHighlightBackground": "#ffffff04",
+    "vscode-editor-wordHighlightBackground": "vscode-editor-selectionHighlightBackground",
+    "vscode-editorWidget-background": "color2",
+    "vscode-list-hoverBackground": "color3",
+    "vscode-editorWidget-border": "color3",
+    "vscode-editorLineNumber-activeForeground": "grayOut",
+    "syntax.keyword": "#569cd6",
+    "syntax.variable": "#74b0df",
+    "syntax.variable.parameter": "#9cdcfe",
+    "syntax.type": "#3dc9b0",
+    "syntax.tag": "#569cd6",
+    "syntax.attribute": "#9cdcfe",
+    "syntax.property": "#9cdcfe",
+    "syntax.constant": "#569cd6",
+    "syntax.string": "#ce9178",
+    "syntax.number": "#b5cea8",
+    "syntax.comment": "#608b4e",
+    "syntax.string.regex": "#b46695",
+    "syntax.punctuation": "#dcdcdc",
+    "syntax.boolean": "#569cd6",
+    "md-keyword": "syntax.keyword",
+    "md-strong": "editorText",
+    "md-emphasis": "editorText",
+    "md-variable": "syntax.variable",
+    "md-string": "syntax.string",
+    "md-string-link": "highlight",
+    "md-comment": "syntax.comment",
+    "md-tag": "syntax.tag",
+    "md-attribute-name-html": "syntax.attribute",
+    "md-delimiter-html": "syntax.punctuation",
+    "md-string-html": "syntax.string",
+    "vscode-textLink-activeForeground": "highlight",
+    "vscode-editorLink-activeForeground": "vscode-textLink-activeForeground",
+    "md-strongStyle": "bold",
+    "md-emphasisStyle": "italic",
+    "vscode-scrollbarSlider-activeBackground": "#565b6676",
+    "vscode-editor-wordHighlightStrongBackground": "vscode-editor-wordHighlightBackground",
+    "vscode-minimapSlider-background": "vscode-scrollbarSlider-background",
+    "vscode-minimapSlider-hoverBackground": "vscode-scrollbarSlider-hoverBackground",
+    "vscode-minimapSlider-activeBackground": "vscode-scrollbarSlider-activeBackground",
+    "vscode-editorCursor-foreground": "editorText"
+  },
+  "colors": {
+    "color1": [
+      "toolbar.background"
+    ],
+    "color2": [
+      "background",
+      "panel.background",
+      "status_bar.background",
+      "title_bar.background",
+      "title_bar.inactive_background",
+      "tab_bar.background",
+      "tab.inactive_background",
+      "surface.background",
+      "pane_group.border"
+    ],
+    "color3": [
+      "tab.active_background",
+      "element.background",
+      "element.selected",
+      "element.active",
+      "ghost_element.active",
+      "ghost_element.selected",
+      "editor.subheader.background",
+      "editor.indent_guide",
+      "editor.wrap_guide"
+    ],
+    "editorText": [
+      "text",
+      "icon"
+    ],
+    "grayOut": [
+      "text.muted",
+      "text.disabled",
+      "icon.muted",
+      "icon.disabled",
+      "text.placeholder",
+      "editor.hover_line_number",
+      "editor.invisible",
+      "panel.indent_guide",
+      "panel.indent_guide_hover",
+      "panel.indent_guide_active",
+      "editor.indent_guide_active",
+      "editor.active_wrap_guide"
+    ],
+    "highlight": [
+      "text.accent",
+      "icon.accent",
+      "border.focused",
+      "panel.focused_border",
+      "pane.focused_border",
+      "border.selected"
+    ],
+    "selection": [
+      "drop_target.background"
+    ],
+    "vscode-editor-background": [
+      "editor.background",
+      "editor.gutter.background",
+      "scrollbar.track.background",
+      "scrollbar.track.border"
+    ],
+    "vscode-editor-foreground": [
+      "editor.foreground"
+    ],
+    "vscode-editorLineNumber-foreground": [
+      "editor.line_number"
+    ],
+    "vscode-editorLineNumber-activeForeground": [
+      "editor.active_line_number"
+    ],
+    "vscode-editor-lineHighlightBackground": [
+      "editor.active_line.background"
+    ],
+    "vscode-scrollbarSlider-background": [
+      "scrollbar.thumb.background"
+    ],
+    "vscode-scrollbarSlider-hoverBackground": [
+      "scrollbar.thumb.hover_background"
+    ],
+    "vscode-editorWidget-background": [
+      "elevated_surface.background"
+    ],
+    "vscode-editorWidget-border": [
+      "border.variant",
+      "border"
+    ],
+    "vscode-editor-findMatchBackground": [
+      "search.active_match_background"
+    ],
+    "vscode-editor-selectionBackground": [
+      "element.selection_background",
+      "editor.highlighted_line.background"
+    ],
+    "warn": [
+      "error"
+    ],
+    "vscode-list-hoverBackground": [
+      "ghost_element.hover",
+      "element.hover"
+    ],
+    "vscode-editor-wordHighlightBackground": [
+      "editor.document_highlight.read_background"
+    ],
+    "vscode-editorLink-activeForeground": [
+      "link_text.hover"
+    ],
+    "vscode-editor-findMatchHighlightBackground": [
+      "search.match_background"
+    ],
+    "vscode-editor-selectionHighlightBackground": [
+      "editor.document_highlight.bracket_background"
+    ],
+    "vscode-editor-wordHighlightStrongBackground": [
+      "editor.document_highlight.write_background"
+    ],
+    "vscode-scrollbarSlider-activeBackground": [
+      "scrollbar.thumb.active_background"
+    ],
+    "vscode-minimapSlider-background": [
+      "minimap.thumb.background"
+    ],
+    "vscode-minimapSlider-hoverBackground": [
+      "minimap.thumb.hover_background"
+    ],
+    "vscode-minimapSlider-activeBackground": [
+      "minimap.thumb.active_background"
+    ]
+  },
+  "syntax": {
+    "title.markup": "heading1",
+    "title.markup.h1": "heading1",
+    "title.markup.h2": "heading2",
+    "title.markup.h3": "heading3",
+    "comment": "syntax.comment",
+    "emphasis": "blockQuote",
+    "punctuation.list_marker.markup": "bulletPoint",
+    "number": "syntax.number",
+    "text.literal": "inlineCode",
+    "punctuation.embedded.markup": "codeBlockFence",
+    "string": "syntax.string",
+    "keyword": "syntax.keyword",
+    "variable": "syntax.variable",
+    "variable.parameter": "syntax.variable.parameter",
+    "type": "syntax.type",
+    "tag": "syntax.tag",
+    "attribute": "syntax.attribute",
+    "property": "syntax.property",
+    "constant": "syntax.constant",
+    "string.regex": "syntax.string.regex",
+    "punctuation": "syntax.punctuation",
+    "boolean": "syntax.boolean",
+    "comment.note": "subText",
+    "number.list": "numberList",
+    "string.fenced": "codeBlock",
+    "title.markup.markdown": "md-keyword",
+    "punctuation.list_marker.markup.markdown": "md-keyword",
+    "emphasis.markup": "md-emphasis",
+    "emphasis.strong.markup": "md-strong",
+    "text.literal.markup": "md-variable",
+    "string.fenced.markup": "md-string",
+    "punctuation.embedded.markup.markdown": "md-string",
+    "link_text.markup": "md-string-link",
+    "link_uri.markup": "md-string-link",
+    "comment.quote.markup": "md-comment",
+    "tag.markup": "md-tag",
+    "attribute.markup": "md-attribute-name-html",
+    "punctuation.bracket.markup": "md-delimiter-html",
+    "string.html.markup": "md-string-html"
+  }
+}

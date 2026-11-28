@@ -1,0 +1,44 @@
+--- a/crates/markdown_preview/src/markdown_preview_view.rs
++++ b/crates/markdown_preview/src/markdown_preview_view.rs
+@@ -485,9 +485,8 @@
+         languages
+             .language_for_file_path(path.as_ref())
+             .is_some_and(|language_id| {
+-                languages
+-                    .available_language_for_name("Markdown")
+-                    .is_some_and(|markdown| markdown.id() == language_id)
++                ["Markdown", "Monapad"].iter().any(|name| languages.available_language_for_name(name)
++                    .is_some_and(|candidate| candidate.id() == language_id))
+             })
+     }
+ 
+@@ -527,7 +526,7 @@
+         if let Some(buffer) = buffer.as_singleton()
+             && let Some(language) = buffer.read(cx).language()
+         {
+-            return language.name() == "Markdown";
++            return matches!(language.name().as_ref(), "Markdown" | "Monapad");
+         }
+         false
+     }
+@@ -538,16 +537,15 @@
+         };
+         let buffer = buffer.read(cx);
+         if let Some(language) = buffer.language() {
+-            return language.name() == "Markdown";
++            return matches!(language.name().as_ref(), "Markdown" | "Monapad");
+         }
+         let Some(file) = buffer.file() else {
+             return false;
+         };
+         let languages = workspace.project().read(cx).languages().clone();
+-        let Some(markdown) = languages.available_language_for_name("Markdown") else {
+-            return false;
+-        };
+-        languages.language_for_file(file, None, cx) == Some(markdown.id())
++        let detected = languages.language_for_file(file, None, cx);
++        ["Markdown", "Monapad"].iter().any(|name| languages.available_language_for_name(name)
++            .is_some_and(|candidate| Some(candidate.id()) == detected))
+     }
+ 
+     fn set_editor(&mut self, editor: Entity<Editor>, window: &mut Window, cx: &mut Context<Self>) {

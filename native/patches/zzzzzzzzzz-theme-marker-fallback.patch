@@ -1,0 +1,24 @@
+--- a/crates/theme_settings/src/theme_settings.rs
++++ b/crates/theme_settings/src/theme_settings.rs
+@@ -347,7 +347,20 @@
+             },
+         )
+     });
+-    let syntax_theme = Arc::new(SyntaxTheme::new(syntax_highlights));
++    let base = Arc::new(SyntaxTheme::new(syntax_highlights));
++    let mut markers = Vec::new();
++    for scope in ["title.markup.h1", "title.markup.h2", "title.markup.h3", "comment.note", "emphasis"] {
++        let name = format!("{scope}.marker");
++        if base.style_for_name(&name).is_some() {
++            continue;
++        }
++        let mut style = base.highlight_id(scope)
++            .and_then(|id| base.get(id as usize)).copied().unwrap_or_default();
++        // Fade the glyph over the actual row, selection or search background.
++        style.fade_out = Some(0.75);
++        markers.push((name, style));
++    }
++    let syntax_theme = SyntaxTheme::merge(base, markers);
+ 
+     let window_background_appearance = theme
+         .style

@@ -1,0 +1,70 @@
+--- a/crates/gpui_windows/src/display.rs
++++ b/crates/gpui_windows/src/display.rs
+@@ -235,7 +235,7 @@
+     Uuid::new_v5(&Uuid::NAMESPACE_DNS, &name)
+ }
+ 
+-fn get_scale_factor_for_monitor(monitor: HMONITOR) -> Result<f32> {
++pub(crate) fn get_scale_factor_for_monitor(monitor: HMONITOR) -> Result<f32> {
+     let mut dpi_x = 0;
+     let mut dpi_y = 0;
+     unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) }?;
+--- a/crates/gpui_windows/src/events.rs
++++ b/crates/gpui_windows/src/events.rs
+@@ -170,32 +170,33 @@
+     }
+ 
+     fn handle_move_msg(self: &Rc<Self>, handle: HWND, lparam: LPARAM) -> Option<isize> {
+-        let origin = logical_point(
++        // Logical rectangles of monitors with different scales can overlap.
++        // Windows chooses the display using the physical window rectangle.
++        let monitor = unsafe { MonitorFromWindow(handle, MONITOR_DEFAULTTONULL) };
++        if !monitor.is_invalid() && monitor != self.state.display.get().handle {
++            self.set_display(WindowsDisplay::new(WindowsDisplay::display_id_for_monitor(monitor))?);
++        }
++        // Initial placement and programmatic moves can arrive without a DPI
++        // notification before the first frame. Keep layout and hit testing in
++        // the actual window's units even when its physical size did not change.
++        if !monitor.is_invalid()
++            && let Ok(scale) = crate::display::get_scale_factor_for_monitor(monitor)
++            && scale != self.state.scale_factor.get()
++        {
++            self.state.scale_factor.set(scale);
++            self.state.border_offset.update(handle).log_err();
++            self.state.direct_manipulation.set_scale_factor(scale);
++            let mut rect = RECT::default();
++            if unsafe { GetClientRect(handle, &mut rect) }.is_ok() && rect.right > 0 && rect.bottom > 0 {
++                let viewport = size(DevicePixels(rect.right), DevicePixels(rect.bottom));
++                self.handle_size_change(viewport, scale, false);
++            }
++        }
++        self.state.origin.set(logical_point(
+             lparam.signed_loword() as f32,
+             lparam.signed_hiword() as f32,
+             self.state.scale_factor.get(),
+-        );
+-        self.state.origin.set(origin);
+-        let size = self.state.logical_size.get();
+-        let center_x = origin.x.as_f32() + size.width.as_f32() / 2.;
+-        let center_y = origin.y.as_f32() + size.height.as_f32() / 2.;
+-        let monitor_bounds = self.state.display.get().bounds();
+-        if center_x < monitor_bounds.left().as_f32()
+-            || center_x > monitor_bounds.right().as_f32()
+-            || center_y < monitor_bounds.top().as_f32()
+-            || center_y > monitor_bounds.bottom().as_f32()
+-        {
+-            // center of the window may have moved to another monitor
+-            let monitor = unsafe { MonitorFromWindow(handle, MONITOR_DEFAULTTONULL) };
+-            // minimize the window can trigger this event too, in this case,
+-            // monitor is invalid, we do nothing.
+-            if !monitor.is_invalid() && self.state.display.get().handle != monitor {
+-                // we will get the same monitor if we only have one
+-                self.set_display(WindowsDisplay::new(
+-                    WindowsDisplay::display_id_for_monitor(monitor),
+-                )?);
+-            }
+-        }
++        ));
+         if let Some(mut callback) = self.state.callbacks.moved.take() {
+             callback();
+             self.state.callbacks.moved.set(Some(callback));

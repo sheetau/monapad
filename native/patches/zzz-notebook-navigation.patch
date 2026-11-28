@@ -1,0 +1,95 @@
+--- a/crates/workspace/src/workspace.rs
++++ b/crates/workspace/src/workspace.rs
+@@ -1655,8 +1655,7 @@
+     pub gap: Pixels,
+     pub radius: Pixels,
+     pub inset: Pixels,
+-    pub joined_title: fn(&Workspace, &App) -> bool,
+-    pub corner_overlay: fn(Pixels, bool) -> AnyElement,
++    pub corner_overlay: fn(Pixels) -> AnyElement,
+ }
+ 
+ impl gpui::Global for EditorFrame {}
+@@ -9337,7 +9336,6 @@
+             .map(|region| {
+                 let content = self.center.render(self.zoomed.as_ref(), self.maximized_pane.as_ref(), render_cx, window, cx).into_any_element();
+                 if let Some(frame) = cx.try_global::<EditorFrame>() {
+-                    let joined = (frame.joined_title)(self, cx);
+                     let sidebar_open = self.dock_at_position(DockPosition::Left).read(cx).is_open();
+                     region.min_w_0().min_h_0().pl(if sidebar_open { frame.gap } else { frame.inset })
+                         .pr(frame.inset)
+@@ -9345,7 +9343,7 @@
+                         .when(!self.status_bar_visible(cx), |region| region.pb(frame.inset))
+                         .bg(cx.theme().colors().panel_background)
+                         .child(div().relative().size_full().overflow_hidden().child(content)
+-                            .when(self.panes.len() == 1, |body| body.child((frame.corner_overlay)(frame.radius, joined))))
++                            .when(self.panes.len() == 1, |body| body.child((frame.corner_overlay)(frame.radius))))
+                 } else {
+                     region.child(content)
+                 }
+--- a/crates/workspace/src/pane.rs
++++ b/crates/workspace/src/pane.rs
+@@ -4714,7 +4714,7 @@
+                     .when_some(cx.try_global::<crate::EditorFrame>(), |body, frame| {
+                         if let Some(ws) = self.workspace.upgrade() {
+                             let workspace = ws.read(cx);
+-                            body.when(workspace.panes().len() > 1, |body| body.child((frame.corner_overlay)(frame.radius, (frame.joined_title)(workspace, cx))))
++                            body.when(workspace.panes().len() > 1, |body| body.child((frame.corner_overlay)(frame.radius)))
+                         } else { body }
+                     })
+                     .child(
+--- a/crates/editor/src/editor.rs
++++ b/crates/editor/src/editor.rs
+@@ -2874,6 +2874,9 @@
+         }
+ 
+         if let Some(singleton_buffer) = self.buffer.read(cx).as_singleton() {
++            if singleton_buffer.read(cx).language().is_some_and(|lang| matches!(lang.name().as_ref(), "Monapad" | "Markdown")) {
++                key_context.add("MarkdownPreviewSource");
++            }
+             if let Some(extension) = singleton_buffer.read(cx).file().and_then(|file| {
+                 Some(
+                     file.full_path(cx)
+--- a/crates/encoding_selector/src/active_buffer_encoding.rs
++++ b/crates/encoding_selector/src/active_buffer_encoding.rs
+@@ -85,7 +85,7 @@
+             (false, "Reopen with Encoding")
+         };
+ 
+-        div().child(
++        div().pl(gpui::px(2.)).child(
+             Button::new("change-encoding", text)
+                 .height(gpui::px(20.)).label_size(LabelSize::Small)
+                 .tab_index(0isize)
+--- a/crates/language_selector/src/active_buffer_language.rs
++++ b/crates/language_selector/src/active_buffer_language.rs
+@@ -52,7 +52,7 @@
+                 "Unknown".to_string()
+             };
+ 
+-            el.child(
++            el.pl(gpui::px(2.)).child(
+                 Button::new("change-language", active_language_text.clone())
+                     .height(gpui::px(20.)).label_size(LabelSize::Small)
+                     .tab_index(0isize)
+--- a/crates/line_ending_selector/src/line_ending_indicator.rs
++++ b/crates/line_ending_selector/src/line_ending_indicator.rs
+@@ -37,7 +37,7 @@
+         }
+ 
+         div().when_some(self.line_ending.as_ref(), |el, line_ending| {
+-            el.child(
++            el.pl(gpui::px(2.)).child(
+                 Button::new("change-line-ending", line_ending.label())
+                     .height(gpui::px(20.)).label_size(LabelSize::Small)
+                     .tab_index(0isize)
+--- a/crates/ui/src/components/context_menu.rs
++++ b/crates/ui/src/components/context_menu.rs
+@@ -1,6 +1,6 @@
+ use crate::{
+     ButtonCommon, ButtonStyle, IconButtonShape, KeyBinding, List, ListItem, ListItemSpacing,
+-    ListSeparator, ListSubHeader, Tooltip,
++    ListSubHeader, Tooltip,
+     prelude::*,
+     utils::{RetainedFocusExt as _, WithRemSize},
+ };

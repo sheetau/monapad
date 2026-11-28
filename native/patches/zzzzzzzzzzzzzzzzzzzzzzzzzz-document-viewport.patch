@@ -1,0 +1,381 @@
+--- a/crates/editor/src/editor.rs
++++ b/crates/editor/src/editor.rs
+@@ -1974,20 +1974,14 @@
+             return;
+         }
+         let multi_buffer = display_snapshot.buffer_snapshot().clone();
+-        let scroll_anchor = self
+-            .scroll_manager
+-            .native_anchor(display_snapshot, cx)
+-            .anchor;
+         let Some(buffer_snapshot) = multi_buffer.as_singleton() else {
+             return;
+         };
+-
+         let buffer = buffer_snapshot.clone();
+-        let Some((buffer_visible_start, _)) = multi_buffer.anchor_to_buffer_anchor(scroll_anchor)
+-        else {
+-            return;
+-        };
+-        let buffer_visible_start = buffer_visible_start.to_point(&buffer);
++        let top = self.visible_document_rows(display_snapshot, cx).start.floor() as u32;
++        let display_start = DisplayPoint::new(DisplayRow(top), 0);
++        let buffer_visible_start = display_snapshot.clip_point(display_start, Bias::Left)
++            .to_point(display_snapshot);
+         let max_row = buffer.max_point().row;
+         let start_row = buffer_visible_start.row.min(max_row);
+         let end_row = (buffer_visible_start.row + 10).min(max_row);
+@@ -3267,13 +3261,39 @@
+         }
+     }
+ 
+-    /// Document-space scroll origin shared by rendering, hit testing and IME.
+-    fn document_scroll_y(viewport_y: f64, padding: Pixels, line_height: Pixels, window: &Window) -> f64 {
+-        if line_height.is_zero() {
+-            return viewport_y;
+-        }
+-        let height = f64::from(line_height);
+-        window.pixel_snap_f64(viewport_y * height - f64::from(padding)) / height
++    /// Converts the logical scrollbar position to the first displayed document row.
++    /// Drawing, hit testing, anchored UI and IME must use the same pixel rounding.
++    fn document_scroll_position(
++        &self,
++        snapshot: &EditorSnapshot,
++        line_height: Pixels,
++        window: &Window,
++        cx: &App,
++    ) -> gpui::Point<ScrollOffset> {
++        let mut position = snapshot.scroll_position();
++        if !line_height.is_zero() {
++            let height = f64::from(line_height);
++            position.y = window.pixel_snap_f64(
++                position.y * height - f64::from(self.document_top_padding(cx)),
++            ) / height;
++        }
++        position
++    }
++
++    fn document_row_y(row: DisplayRow, scroll_top: ScrollOffset, line_height: Pixels) -> Pixels {
++        Pixels::from((row.as_f64() - scroll_top) * f64::from(line_height))
++    }
++
++    /// The painted range can begin above the logical scroll anchor or be clipped
++    /// by a parent. Reuse layout's offsets even when a scroll precedes the next frame.
++    fn visible_document_rows(&self, snapshot: &DisplaySnapshot, cx: &App) -> Range<f64> {
++        let scroll_y = self.scroll_manager.scroll_position(snapshot, cx).y;
++        if let Some(map) = &self.last_position_map {
++            let offsets = &map.visible_rows_from_scroll;
++            scroll_y + offsets.start..scroll_y + offsets.end
++        } else {
++            scroll_y..scroll_y + self.visible_line_count().unwrap_or_default()
++        }
+     }
+ 
+     pub fn set_mode(&mut self, mode: EditorMode) {
+@@ -4185,20 +4205,12 @@
+         display_snapshot: &DisplaySnapshot,
+         cx: &App,
+     ) -> Range<Point> {
+-        let visible_start = self
+-            .scroll_manager
+-            .native_anchor(display_snapshot, cx)
+-            .anchor
+-            .to_point(display_snapshot.buffer_snapshot())
+-            .to_display_point(display_snapshot);
+-
+-        let mut target_end = visible_start;
+-        *target_end.row_mut() += self.visible_line_count().unwrap_or(0.).ceil() as u32;
+-
+-        visible_start.to_point(display_snapshot)
+-            ..display_snapshot
+-                .clip_point(target_end, Bias::Right)
+-                .to_point(display_snapshot)
++        let rows = self.visible_document_rows(display_snapshot, cx);
++        let point = |row: f64| {
++            let point = DisplayPoint::new(DisplayRow(row as u32), 0);
++            display_snapshot.clip_point(point, Bias::Right).to_point(display_snapshot)
++        };
++        point(rows.start.floor())..point(rows.end.ceil())
+     }
+ 
+     pub fn display_cursor_names(
+@@ -11260,20 +11272,13 @@
+     ) -> Option<gpui::Point<Pixels>> {
+         let line_height = self.style(cx).text.line_height_in_pixels(window.rem_size());
+         let text_layout_details = self.text_layout_details(window, cx);
+-        let mut scroll_top = text_layout_details
+-            .scroll_anchor
+-            .scroll_position(editor_snapshot)
+-            .y;
+-        if !line_height.is_zero() {
+-            scroll_top =
+-                window.pixel_snap_f64(scroll_top * f64::from(line_height)) / f64::from(line_height);
+-        }
++        let scroll_top = self.document_scroll_position(editor_snapshot, line_height, window, cx).y;
+ 
+         if source.row().as_f64() < scroll_top.floor() {
+             return None;
+         }
+         let source_x = editor_snapshot.x_for_display_point(source, &text_layout_details);
+-        let source_y = line_height * (source.row().as_f64() - scroll_top) as f32;
++        let source_y = Self::document_row_y(source.row(), scroll_top, line_height);
+         Some(gpui::Point::new(source_x, source_y))
+     }
+ 
+@@ -11875,7 +11880,7 @@
+     /// top of the visible viewport.
+     /// Returns `None` if the cursor is not currently on screen.
+     pub fn cursor_top_offset(&self, cx: &mut Context<Self>) -> Option<ScrollOffset> {
+-        let visible = self.visible_line_count()?;
++        self.visible_line_count()?;
+         let display_map = self.display_map.update(cx, |map, cx| map.snapshot(cx));
+         let scroll_top = self.scroll_manager.scroll_position(&display_map, cx).y;
+         let cursor_display_row = self
+@@ -11886,10 +11891,11 @@
+             .row()
+             .as_f64();
+ 
+-        match cursor_display_row - scroll_top {
+-            offset if offset < 0.0 || offset >= visible => None,
+-            offset => Some(offset),
+-        }
++        // TopRelative restores a logical scroll offset, but eligibility depends
++        // on whether the cursor intersects the actual visible document rows.
++        let rows = self.visible_document_rows(&display_map, cx);
++        (cursor_display_row + 1. > rows.start && cursor_display_row < rows.end)
++            .then_some(cursor_display_row - scroll_top)
+     }
+ }
+ 
+--- a/crates/editor/src/element.rs
++++ b/crates/editor/src/element.rs
+@@ -8728,24 +8728,14 @@
+                         )
+                     });
+ 
+-                    let mut scroll_position = snapshot.scroll_position();
+-                    let viewport_scroll_y = scroll_position.y;
+-                    scroll_position.y = Editor::document_scroll_y(viewport_scroll_y, top_padding, line_height, window);
+-                    // The scroll position is a fractional point, the whole number of which represents
+-                    // the top of the window in terms of display rows.
+-                    // We add clipped_top_in_lines to skip rows that are clipped by parent containers,
+-                    // but we don't modify scroll_position itself since the parent handles positioning.
++                    let viewport_scroll_y = snapshot.scroll_position().y;
++                    let mut scroll_position = self.editor.read(cx)
++                        .document_scroll_position(&snapshot, line_height, window, cx);
++                    let visible_top_row = scroll_position.y + clipped_top_in_lines;
++                    let visible_bottom_row = visible_top_row + visible_height_in_lines;
+                     let max_row = snapshot.max_point().row();
+-                    let start_row = cmp::min(
+-                        DisplayRow((scroll_position.y + clipped_top_in_lines).floor() as u32),
+-                        max_row,
+-                    );
+-                    let end_row = cmp::min(
+-                        (scroll_position.y + clipped_top_in_lines + visible_height_in_lines).ceil()
+-                            as u32,
+-                        max_row.next_row().0,
+-                    );
+-                    let end_row = DisplayRow(end_row);
++                    let start_row = DisplayRow(visible_top_row.floor() as u32).min(max_row);
++                    let end_row = DisplayRow(visible_bottom_row.ceil() as u32).min(max_row.next_row());
+ 
+                     let row_infos = snapshot // note we only get the visual range
+                         .row_infos(start_row)
+@@ -9446,8 +9436,8 @@
+                                 right_margin,
+                                 &snapshot,
+                                 start_row..end_row,
+-                                scroll_position.y,
+-                                scroll_position.y + height_in_lines,
++                                visible_top_row,
++                                visible_bottom_row,
+                                 &line_layouts,
+                                 line_height,
+                                 scroll_position,
+@@ -9987,6 +9977,8 @@
+                     let position_map = Rc::new(PositionMap {
+                         size: document_bounds.size,
+                         visible_row_range,
++                        visible_rows_from_scroll: (visible_top_row - viewport_scroll_y)
++                            ..(visible_bottom_row - viewport_scroll_y),
+                         scroll_position,
+                         scroll_pixel_position,
+                         scroll_max,
+@@ -10767,6 +10759,7 @@
+     pub em_advance: Pixels,
+     pub em_layout_width: Pixels,
+     pub visible_row_range: Range<DisplayRow>,
++    pub(super) visible_rows_from_scroll: Range<f64>,
+     pub line_layouts: Vec<LineWithInvisibles>,
+     pub snapshot: EditorSnapshot,
+     pub text_align: TextAlign,
+@@ -12331,7 +12324,7 @@
+         cx.cx.run_until_parked();
+         editor.update_in(cx, |editor, window, cx| {
+             let snapshot = editor.snapshot(window, cx);
+-            assert_eq!(EditorElement::sticky_headers(editor, &snapshot).len(), 1);
++            assert_eq!(EditorElement::sticky_headers(editor, &snapshot, snapshot.scroll_position().y).len(), 1);
+         });
+         assert_painted_point_diagnostics(window, &[(0, 0..16, ERROR)], &mut cx.cx);
+         cx.update(|_, cx| {
+--- a/crates/editor/src/element/header.rs
++++ b/crates/editor/src/element/header.rs
+@@ -63,8 +63,11 @@
+ }
+ 
+ impl EditorElement {
+-    pub(crate) fn sticky_headers(editor: &Editor, snapshot: &EditorSnapshot) -> Vec<StickyHeader> {
+-        let scroll_top = snapshot.scroll_position().y;
++    pub(crate) fn sticky_headers(
++        editor: &Editor,
++        snapshot: &EditorSnapshot,
++        scroll_top: ScrollOffset,
++    ) -> Vec<StickyHeader> {
+ 
+         let mut end_rows = Vec::<DisplayRow>::new();
+         let mut rows = Vec::<StickyHeader>::new();
+@@ -246,7 +249,9 @@
+             .show_line_numbers
+             .unwrap_or_else(|| EditorSettings::get_global(cx).gutter.line_numbers);
+ 
+-        let rows = Self::sticky_headers(self.editor.read(cx), snapshot);
++        let rows = Self::sticky_headers(
++            self.editor.read(cx), snapshot, scroll_pixel_position.y / f64::from(line_height),
++        );
+ 
+         let mut lines = Vec::<StickyHeaderLine>::new();
+ 
+--- a/crates/editor/src/element/mouse.rs
++++ b/crates/editor/src/element/mouse.rs
+@@ -290,20 +290,8 @@
+         window: &mut Window,
+         cx: &mut App,
+     ) -> Option<AnyElement> {
++        let visible_bounds = window.content_mask().bounds.intersect(&self.editor.read(cx).last_bounds?);
+         let position = self.editor.update(cx, |editor, cx| {
+-            let visible_start_point = editor.display_to_pixel_point(
+-                DisplayPoint::new(visible_range.start, 0),
+-                editor_snapshot,
+-                window,
+-                cx,
+-            )?;
+-            let visible_end_point = editor.display_to_pixel_point(
+-                DisplayPoint::new(visible_range.end, 0),
+-                editor_snapshot,
+-                window,
+-                cx,
+-            )?;
+-
+             let mouse_context_menu = editor.mouse_context_menu.as_ref()?;
+             let (source_display_point, position) = match mouse_context_menu.position {
+                 mouse_context_menu::MenuPosition::PinnedToScreen(point) => (None, point),
+@@ -321,8 +309,7 @@
+                     .to_inclusive()
+                     .contains(&source_display_point.row())
+             });
+-            let position_included =
+-                visible_start_point.y <= position.y && position.y <= visible_end_point.y;
++            let position_included = visible_bounds.top() <= position.y && position.y < visible_bounds.bottom();
+             if !source_included && !position_included {
+                 None
+             } else {
+--- a/crates/editor/src/input.rs
++++ b/crates/editor/src/input.rs
+@@ -3100,7 +3100,7 @@
+         } = self.character_dimensions(window, cx);
+ 
+         let snapshot = self.snapshot(window, cx);
+-        let scroll_position = snapshot.scroll_position();
++        let scroll_position = self.document_scroll_position(&snapshot, line_height, window, cx);
+         let scroll_left = scroll_position.x * ScrollOffset::from(em_advance);
+ 
+         let start =
+@@ -3111,8 +3111,7 @@
+                     + self.gutter_dimensions.full_width(),
+             ) - scroll_left,
+         );
+-        let scroll_y = Self::document_scroll_y(scroll_position.y, self.document_top_padding(cx), line_height, window);
+-        let y = Pixels::from((start.row().as_f64() - scroll_y) * f64::from(line_height));
++        let y = Self::document_row_y(start.row(), scroll_position.y, line_height);
+ 
+         Some(Bounds {
+             origin: element_bounds.origin + point(x, y),
+--- a/crates/editor/src/mouse_context_menu.rs
++++ b/crates/editor/src/mouse_context_menu.rs
+@@ -56,11 +56,7 @@
+         cx: &mut Context<Editor>,
+     ) -> Option<Self> {
+         let editor_snapshot = editor.snapshot(window, cx);
+-        let content_origin = editor.last_bounds?.origin
+-            + Point {
+-                x: editor.gutter_dimensions.width,
+-                y: Pixels::ZERO,
+-            };
++        let content_origin = editor.last_position_map.as_ref()?.content_origin;
+         let source_position = editor.to_pixel_point(source, &editor_snapshot, window, cx)?;
+         let menu_position = MenuPosition::PinnedToEditor {
+             source,
+--- a/crates/editor/src/scroll.rs
++++ b/crates/editor/src/scroll.rs
+@@ -861,25 +861,18 @@
+             return;
+         };
+         let display_snapshot = self.display_map.update(cx, |map, cx| map.snapshot(cx));
+-        let top = self
+-            .scroll_manager
+-            .scroll_top_display_point(&display_snapshot, cx);
++        let rows = self.visible_document_rows(&display_snapshot, cx);
++        let top = DisplayRow(rows.start.floor() as u32);
++        let bottom = DisplayRow((rows.end.ceil() as u32).saturating_sub(1));
+         let vertical_scroll_margin =
+             (self.vertical_scroll_margin() as u32).min(visible_line_count as u32 / 2);
+ 
+         let max_point = display_snapshot.max_point();
+-        let min_row = if top.row().0 == 0 {
+-            DisplayRow(0)
+-        } else {
+-            DisplayRow(top.row().0 + vertical_scroll_margin)
+-        };
+-        let max_row = if top.row().0 + visible_line_count as u32 >= max_point.row().0 {
++        let min_row = if top.0 == 0 { top } else { top + vertical_scroll_margin };
++        let max_row = if bottom >= max_point.row() {
+             max_point.row()
+         } else {
+-            DisplayRow(
+-                (top.row().0 + visible_line_count as u32)
+-                    .saturating_sub(1 + vertical_scroll_margin),
+-            )
++            DisplayRow(bottom.0.saturating_sub(vertical_scroll_margin)).max(min_row)
+         };
+ 
+         self.change_selections(
+@@ -919,13 +912,13 @@
+             .to_display_point(&snapshot);
+         let screen_top = self.scroll_manager.scroll_top_display_point(&snapshot, cx);
+ 
+-        if screen_top > newest_head {
++        let rows = self.visible_document_rows(&snapshot, cx);
++        if newest_head.row().as_f64() + 1. <= rows.start {
+             return Ordering::Less;
+         }
+ 
+-        if let (Some(visible_lines), Some(visible_columns)) =
+-            (self.visible_line_count(), self.visible_column_count())
+-            && newest_head.row() <= DisplayRow(screen_top.row().0 + visible_lines as u32)
++        if let Some(visible_columns) = self.visible_column_count()
++            && newest_head.row().as_f64() < rows.end
+         {
+             let text_layout_details = self.text_layout_details(window, cx);
+             let font_id = text_layout_details
+--- a/crates/editor/src/split_editor_view.rs
++++ b/crates/editor/src/split_editor_view.rs
+@@ -367,7 +367,8 @@
+         let snapshot = self
+             .rhs_editor
+             .update(cx, |editor, cx| editor.snapshot(window, cx));
+-        let scroll_position = snapshot.scroll_position();
++        let scroll_position = self.rhs_editor.read(cx)
++            .document_scroll_position(&snapshot, line_height, window, cx);
+ 
+         // Compute right margin to avoid overlapping the scrollbar
+         let content_bounds = self.content_bounds(bounds, cx);

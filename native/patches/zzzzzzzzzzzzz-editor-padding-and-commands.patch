@@ -1,0 +1,238 @@
+--- a/crates/command_palette/src/command_palette.rs
++++ b/crates/command_palette/src/command_palette.rs
+@@ -35,6 +35,17 @@
+ 
+ actions!(command_palette, [RemoveSelected]);
+ 
++/// Menu labels and parameterized actions supplied by the host for the current locale.
++pub struct MenuCommands(pub fn() -> Vec<MenuCommand>);
++
++pub struct MenuCommand {
++    pub action: Box<dyn Action>,
++    pub label: String,
++    pub key: &'static str,
++}
++
++impl gpui::Global for MenuCommands {}
++
+ pub fn init(cx: &mut App) {
+     CommandPaletteSettings::register(cx);
+     command_palette_hooks::init(cx);
+@@ -119,7 +130,7 @@
+     ) -> Self {
+         let filter = CommandPaletteFilter::try_global(cx);
+ 
+-        let commands = window
++        let mut commands: Vec<Command> = window
+             .available_actions(cx)
+             .into_iter()
+             .filter_map(|action| {
+@@ -128,12 +139,33 @@
+                 }
+ 
+                 Some(Command {
++                    label: None,
+                     name: SharedString::from(humanize_action_name(action.name())),
+                     action,
+                     usage: None,
+                 })
+             })
+             .collect();
++
++        if let Some(menu) = cx.try_global::<MenuCommands>() {
++            for entry in (menu.0)() {
++                let name = humanize_action_name(entry.action.name());
++                let label = format!("{} · {}", entry.label, name);
++                if let Some(command) = commands.iter_mut().find(|c| c.action.partial_eq(&*entry.action)) {
++                    command.label = Some(match command.label.take() {
++                        Some(previous) => format!("{} / {}", entry.label, previous).into(),
++                        None => label.into(),
++                    });
++                } else if commands.iter().any(|c| c.action.name() == entry.action.name()) {
++                    commands.push(Command {
++                        name: format!("{} [{}]", name, entry.key).into(),
++                        label: Some(label.into()),
++                        action: entry.action,
++                        usage: None,
++                    });
++                }
++            }
++        }
+ 
+         let delegate = CommandPaletteDelegate::new(
+             cx.entity().downgrade(),
+@@ -210,6 +242,7 @@
+ }
+ 
+ struct Command {
++    label: Option<SharedString>,
+     name: SharedString,
+     action: Box<dyn Action>,
+     usage: Option<CommandUsage>,
+@@ -309,6 +342,7 @@
+ impl Clone for Command {
+     fn clone(&self) -> Self {
+         Self {
++            label: self.label.clone(),
+             name: self.name.clone(),
+             action: self.action.boxed_clone(),
+             usage: self.usage,
+@@ -364,6 +398,7 @@
+             }
+             let string = SharedString::from(string);
+             commands.push(Command {
++                label: None,
+                 name: string.clone(),
+                 action,
+                 usage: None,
+@@ -612,7 +647,7 @@
+                 let candidates = commands
+                     .iter()
+                     .enumerate()
+-                    .map(|(ix, command)| StringMatchCandidate::new(ix, &command.name))
++                    .map(|(ix, command)| StringMatchCandidate::new(ix, command.label.as_ref().unwrap_or(&command.name)))
+                     .collect::<Vec<_>>();
+ 
+                 let mut matches = fuzzy_nucleo::match_strings_async(
+@@ -781,7 +816,7 @@
+                         .gap_2()
+                         .child(
+                             HighlightedLabel::new(
+-                                command.name.clone(),
++                                matching_command.string.clone(),
+                                 matching_command.positions.clone(),
+                             )
+                             .truncate(),
+@@ -1374,6 +1409,7 @@
+                 .into_iter()
+                 .enumerate()
+                 .map(|(index, (name, action))| Command {
++                    label: None,
+                     name: SharedString::from(name),
+                     action,
+                     usage: (index < 2).then_some(CommandUsage {
+--- a/crates/editor/src/editor.rs
++++ b/crates/editor/src/editor.rs
+@@ -544,6 +544,7 @@
+ /// Optional display preferences supplied by an embedding application.
+ #[derive(Default)]
+ pub struct EditorDisplayOptions {
++    pub document_top_padding: Pixels,
+     pub hide_syntax_colors: bool,
+     pub show_tab_paths: bool,
+ }
+@@ -3222,6 +3223,21 @@
+         &self.mode
+     }
+ 
++    fn document_top_padding(&self, cx: &App) -> Pixels {
++        let Some(options) = cx.try_global::<EditorDisplayOptions>() else {
++            return Pixels::ZERO;
++        };
++        // The left side of a single-file diff displays excerpts of the original.
++        let is_document = self.buffer.read(cx).is_singleton()
++            || self.diff_hunk_action_target.as_ref().and_then(|rhs| rhs.upgrade())
++                .is_some_and(|rhs| rhs.read(cx).buffer.read(cx).is_singleton());
++        if matches!(self.mode, EditorMode::Full { .. }) && is_document {
++            options.document_top_padding
++        } else {
++            Pixels::ZERO
++        }
++    }
++
+     pub fn set_mode(&mut self, mode: EditorMode) {
+         self.mode = mode;
+     }
+--- a/crates/editor/src/element.rs
++++ b/crates/editor/src/element.rs
+@@ -8634,11 +8634,13 @@
+                         extended_right,
+                     };
+ 
++                    let top_padding = self.editor.read(cx).document_top_padding(cx);
++                    let document_height = (bounds.size.height - top_padding).max(line_height);
+                     snapshot = self.editor.update(cx, |editor, cx| {
+                         editor.last_bounds = Some(bounds);
+                         editor.gutter_dimensions = gutter_dimensions;
+                         editor.set_visible_line_count(
+-                            (bounds.size.height / line_height) as f64,
++                            (document_height / line_height) as f64,
+                             window,
+                             cx,
+                         );
+@@ -8682,7 +8684,7 @@
+                     let content_offset = point(editor_margins.gutter.margin, Pixels::ZERO);
+                     let content_origin = text_hitbox.origin + content_offset;
+ 
+-                    let height_in_lines = f64::from(bounds.size.height / line_height);
++                    let height_in_lines = f64::from(document_height / line_height);
+                     let max_row = snapshot.max_point().row().as_f64();
+ 
+                     // Calculate how much of the editor is clipped by parent containers (e.g., List).
+@@ -8720,7 +8722,10 @@
+ 
+                         let (needs_horizontal_autoscroll, was_scrolled) = editor
+                             .autoscroll_vertically(
+-                                bounds,
++                                Bounds {
++                                    size: size(bounds.size.width, document_height),
++                                    ..bounds
++                                },
+                                 line_height,
+                                 max_scroll_top,
+                                 autoscroll_request,
+@@ -8738,7 +8743,9 @@
+                     });
+ 
+                     let mut scroll_position = snapshot.scroll_position();
++                    let viewport_scroll_y = scroll_position.y;
+                     if !line_height.is_zero() {
++                        scroll_position.y -= f64::from(top_padding / line_height);
+                         scroll_position.y = window
+                             .pixel_snap_f64(scroll_position.y * f64::from(line_height))
+                             / f64::from(line_height);
+@@ -9238,7 +9245,7 @@
+                         glyph_grid_cell,
+                         size(
+                             longest_line_width,
+-                            Pixels::from(max_row.as_f64() * f64::from(line_height)),
++                            Pixels::from(max_row.as_f64() * f64::from(line_height)) + top_padding,
+                         ),
+                         longest_line_blame_width,
+                         EditorSettings::get_global(cx),
+@@ -9657,11 +9664,13 @@
+                     let effective_editor_width =
+                         frozen_scroll_state.map_or(editor_width, |settled| settled.editor_width);
+ 
++                    // Scroll controls track the viewport, including its leading blank space.
++                    let viewport_scroll = point(scroll_position.x, viewport_scroll_y);
+                     let scrollbars_layout = self.layout_scrollbars(
+                         &snapshot,
+                         &effective_scrollbar_layout_information,
+                         content_offset,
+-                        scroll_position,
++                        viewport_scroll,
+                         non_visible_cursors,
+                         right_margin,
+                         effective_editor_width,
+@@ -9887,7 +9896,7 @@
+                         self.layout_minimap(
+                             &snapshot,
+                             minimap_width,
+-                            scroll_position,
++                            viewport_scroll,
+                             &effective_scrollbar_layout_information,
+                             scrollbars_layout.as_ref(),
+                             window,
+--- a/crates/editor/src/input.rs
++++ b/crates/editor/src/input.rs
+@@ -3111,7 +3111,8 @@
+                     + self.gutter_dimensions.full_width(),
+             ) - scroll_left,
+         );
+-        let y = line_height * (start.row().as_f64() - scroll_position.y) as f32;
++        let y = self.document_top_padding(cx)
++            + line_height * (start.row().as_f64() - scroll_position.y) as f32;
+ 
+         Some(Bounds {
+             origin: element_bounds.origin + point(x, y),

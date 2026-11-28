@@ -1,0 +1,59 @@
+--- a/crates/project_panel/src/project_panel.rs
++++ b/crates/project_panel/src/project_panel.rs
+@@ -146,6 +146,7 @@
+     pub display_name: fn(&Path, &Entry, Option<Entity<language::Buffer>>, &mut Window, &mut App) -> Option<String>,
+     pub label_size: LabelSize,
+     pub row_height: Pixels,
++    pub row_hover_opacity: f32,
+     pub row_radius: Pixels,
+     pub row_inset: Pixels,
+     pub note_icon: IconName,
+@@ -6259,17 +6260,14 @@
+         let depth = details.depth;
+         let worktree_id = details.worktree_id;
+ 
+-        let notebook = cx.has_global::<EntryCustomization>();
+-        let bg_color = if notebook && (is_marked || is_active) {
+-            item_colors.default.blend(item_colors.marked.opacity(0.6))
+-        } else if is_marked {
+-            item_colors.marked
+-        } else {
+-            item_colors.default
+-        };
+-
+-        let bg_hover_color = if is_marked && !notebook {
+-            item_colors.marked
++        let host = cx.try_global::<EntryCustomization>();
++        let notebook = host.is_some();
++        let selected = is_marked || (notebook && is_active);
++        let bg_color = if selected { item_colors.marked } else { item_colors.default };
++        let bg_hover_color = if selected {
++            bg_color
++        } else if let Some(host) = host {
++            item_colors.default.blend(item_colors.hover.opacity(host.row_hover_opacity))
+         } else {
+             item_colors.hover
+         };
+@@ -6559,11 +6557,21 @@
+                         },
+                     ))
+                     .on_drag(dragged_selection, {
++                        let panel = cx.entity().downgrade();
+                         let active_component =
+                             self.state.ancestors.get(&entry_id).and_then(|ancestors| {
+                                 ancestors.active_component(&details.filename)
+                             });
+-                        move |selection, click_offset, _window, cx| {
++                        move |selection, click_offset, window, cx| {
++                            if notebook {
++                                panel.update(cx, |panel, cx| {
++                                    panel.selection = Some(selection.active_selection);
++                                    panel.marked_entries = selection.items().copied().collect();
++                                    panel.mouse_down = false;
++                                    window.focus(&panel.focus_handle, cx);
++                                    cx.notify();
++                                }).ok();
++                            }
+                             let filename = active_component
+                                 .as_ref()
+                                 .unwrap_or_else(|| &details.filename);

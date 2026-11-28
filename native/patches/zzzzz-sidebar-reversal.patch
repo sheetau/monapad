@@ -1,0 +1,29 @@
+--- a/crates/workspace/src/dock.rs
++++ b/crates/workspace/src/dock.rs
+@@ -581,17 +581,24 @@
+     /// The displayed fraction of a notebook sidebar. A reversed transition
+     /// starts at the current frame rather than jumping to either endpoint.
+     pub fn reveal_fraction(&self, window: &Window) -> f32 {
++        let fraction = self.current_reveal();
++        if fraction > 0. && fraction < 1. {
++            window.request_animation_frame();
++        }
++        fraction
++    }
++
++    fn current_reveal(&self) -> f32 {
+         let target = if self.is_open { 1. } else { 0. };
+         let Some((start, from)) = self.reveal else { return target; };
+         let t = (start.elapsed().as_secs_f32() / 0.18).min(1.);
+-        if t < 1. { window.request_animation_frame(); }
+         target + (from - target) * (1. - t).powi(2)
+     }
+ 
+     fn set_open_internal(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+         if open != self.is_open {
+             if self.position == DockPosition::Left && cx.has_global::<crate::EditorFrame>() {
+-                self.reveal = Some((std::time::Instant::now(), self.reveal_fraction(window)));
++                self.reveal = Some((std::time::Instant::now(), self.current_reveal()));
+             }
+             self.is_open = open;
+             if let Some(active_panel) = self.active_panel_entry() {

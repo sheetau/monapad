@@ -1,0 +1,75 @@
+--- a/crates/workspace/src/pane.rs
++++ b/crates/workspace/src/pane.rs
+@@ -417,6 +417,7 @@
+     pub(crate) workspace: WeakEntity<Workspace>,
+     project: WeakEntity<Project>,
+     pub drag_split_direction: Option<SplitDirection>,
++    tab_drop_bounds: Rc<std::cell::Cell<gpui::Bounds<Pixels>>>,
+     can_drop_predicate: Option<Arc<dyn Fn(&dyn Any, &mut Window, &mut App) -> bool>>,
+     can_split_predicate:
+         Option<Arc<dyn Fn(&mut Self, &dyn Any, &mut Window, &mut Context<Self>) -> bool>>,
+@@ -629,6 +630,7 @@
+             tab_bar_scroll_handle: ScrollHandle::new(),
+             suppress_scroll: false,
+             drag_split_direction: None,
++            tab_drop_bounds: Default::default(),
+             workspace,
+             project: project.downgrade(),
+             can_drop_predicate,
+@@ -3953,17 +3955,25 @@
+             return;
+         }
+ 
+-        let rect = event.bounds.size;
+-
+-        let size = event.bounds.size.width.min(event.bounds.size.height)
++        self.drag_split_direction = Self::split_direction_at(event.bounds, event.event.position, cx);
++    }
++
++    pub fn tab_drop_bounds(&self) -> gpui::Bounds<Pixels> {
++        self.tab_drop_bounds.get()
++    }
++
++    pub fn split_direction_at(bounds: gpui::Bounds<Pixels>, position: Point<Pixels>, cx: &App) -> Option<SplitDirection> {
++        let rect = bounds.size;
++
++        let size = bounds.size.width.min(bounds.size.height)
+             * WorkspaceSettings::get_global(cx).drop_target_size;
+ 
+         let relative_cursor = Point::new(
+-            event.event.position.x - event.bounds.left(),
+-            event.event.position.y - event.bounds.top(),
++            position.x - bounds.left(),
++            position.y - bounds.top(),
+         );
+ 
+-        let direction = if relative_cursor.x < size
++        if relative_cursor.x < size
+             || relative_cursor.x > rect.width - size
+             || relative_cursor.y < size
+             || relative_cursor.y > rect.height - size
+@@ -3984,9 +3994,7 @@
+             .cloned()
+         } else {
+             None
+-        };
+-
+-        self.drag_split_direction = direction;
++        }
+     }
+ 
+     pub fn handle_tab_drop(
+@@ -4734,6 +4742,13 @@
+                     .relative()
+                     .group("")
+                     .overflow_hidden()
++                    .when(cx.has_global::<crate::EditorFrame>(), |body| {
++                        let area = self.tab_drop_bounds.clone();
++                        body.child(gpui::canvas(
++                            move |bounds, window, _| area.set(bounds.intersect(&window.content_mask().bounds)),
++                            |_, _, _, _| {},
++                        ).absolute().inset_0())
++                    })
+                     .on_drag_move::<DraggedTab>(cx.listener(Self::handle_drag_move))
+                     .on_drag_move::<DraggedSelection>(cx.listener(Self::handle_drag_move))
+                     .when(accepts_external_paths, |div| {

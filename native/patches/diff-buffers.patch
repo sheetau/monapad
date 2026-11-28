@@ -1,0 +1,15 @@
+diff --git a/crates/git_ui_core/src/file_diff_view.rs b/crates/git_ui_core/src/file_diff_view.rs
+index d5fa761..ee72e1a 100644
+--- a/crates/git_ui_core/src/file_diff_view.rs
++++ b/crates/git_ui_core/src/file_diff_view.rs
+@@ -41,6 +41,10 @@ pub struct FileDiffView {
+ const RECALCULATE_DIFF_DEBOUNCE: Duration = Duration::from_millis(250);
+ 
+ impl FileDiffView {
++    /// Buffers displayed on the left and right of this comparison.
++    pub fn buffers(&self) -> (&Entity<Buffer>, &Entity<Buffer>) {
++        (&self.old_buffer, &self.new_buffer)
++    }
+     #[ztracing::instrument(skip_all)]
+     pub fn open(
+         old_path: PathBuf,

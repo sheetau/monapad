@@ -1,0 +1,90 @@
+--- a/crates/workspace/src/dock.rs
++++ b/crates/workspace/src/dock.rs
+@@ -277,6 +277,7 @@
+     panel_entries: Vec<PanelEntry>,
+     workspace: WeakEntity<Workspace>,
+     is_open: bool,
++    reveal: Option<(std::time::Instant, f32)>,
+     active_panel_index: Option<usize>,
+     focus_handle: FocusHandle,
+     restoration: DockRestoreState,
+@@ -444,6 +445,7 @@
+                 panel_entries: Default::default(),
+                 active_panel_index: None,
+                 is_open: false,
++            reveal: None,
+                 focus_handle: focus_handle.clone(),
+                 _subscriptions: [focus_subscription, zoom_subscription],
+                 restoration: DockRestoreState::Restoring { pending: None },
+@@ -572,8 +574,21 @@
+         self.set_open_internal(open, window, cx);
+     }
+ 
++    /// The displayed fraction of a notebook sidebar. A reversed transition
++    /// starts at the current frame rather than jumping to either endpoint.
++    pub fn reveal_fraction(&self, window: &Window) -> f32 {
++        let target = if self.is_open { 1. } else { 0. };
++        let Some((start, from)) = self.reveal else { return target; };
++        let t = (start.elapsed().as_secs_f32() / 0.18).min(1.);
++        if t < 1. { window.request_animation_frame(); }
++        target + (from - target) * (1. - t).powi(2)
++    }
++
+     fn set_open_internal(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+         if open != self.is_open {
++            if self.position == DockPosition::Left && cx.has_global::<crate::EditorFrame>() {
++                self.reveal = Some((std::time::Instant::now(), self.reveal_fraction(window)));
++            }
+             self.is_open = open;
+             if let Some(active_panel) = self.active_panel_entry() {
+                 active_panel.panel.set_active(open, window, cx);
+@@ -1260,9 +1275,10 @@
+ }
+ 
+ impl Render for Dock {
+-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
++    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+         let dispatch_context = Self::dispatch_context(cx);
+-        if let Some(entry) = self.visible_entry() {
++        let fraction = self.reveal_fraction(window);
++        if let Some(entry) = self.active_panel_entry().filter(|_| fraction > 0.) {
+             let position = self.position;
+             let create_resize_handle = || {
+                 let handle = div()
+@@ -1325,6 +1341,11 @@
+ 
+             div()
+                 .id("dock-panel")
++                .when(fraction < 1., |el| {
++                    let width = self.stored_panel_size_state(entry.panel.as_ref())
++                        .and_then(|s| s.size).unwrap_or_else(|| entry.panel.default_size(window, cx));
++                    el.relative().min_w(width).left(-width * (1. - fraction))
++                })
+                 .key_context(dispatch_context)
+                 .track_focus(&self.focus_handle(cx))
+                 .focus_follows_mouse(WorkspaceSettings::get_global(cx).focus_follows_mouse, cx)
+--- a/crates/workspace/src/workspace.rs
++++ b/crates/workspace/src/workspace.rs
+@@ -9126,7 +9126,8 @@
+         // included in the element tree so its focus handle remains mounted — without
+         // this, toggle_panel_focus cannot focus the panel when the dock is closed.
+         let dock = dock.read(cx);
+-        if let Some(panel) = dock.visible_panel() {
++        let fraction = dock.reveal_fraction(window);
++        if let Some(panel) = dock.active_panel().filter(|_| fraction > 0.) {
+             let size_state = dock.stored_panel_size_state(panel.as_ref());
+             let min_size = panel.min_size(window, cx);
+             if position.axis() == Axis::Horizontal {
+@@ -9156,7 +9157,11 @@
+                     let style = container.style();
+                     style.flex_shrink = Some(1.0);
+                 }
+-                if let Some(min) = min_size {
++                if fraction < 1. {
++                    let width = size_state.and_then(|s| s.size)
++                        .unwrap_or_else(|| panel.default_size(window, cx));
++                    container = container.flex_none().min_w_0().w(width * fraction);
++                } else if let Some(min) = min_size {
+                     container = container.min_w(min);
+                 }
+             } else {

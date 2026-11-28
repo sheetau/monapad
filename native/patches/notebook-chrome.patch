@@ -1,0 +1,289 @@
+--- a/crates/platform_title_bar/src/platforms/platform_windows.rs
++++ b/crates/platform_title_bar/src/platforms/platform_windows.rs
+@@ -5,11 +5,17 @@
+ #[derive(IntoElement)]
+ pub struct WindowsWindowControls {
+     button_height: Pixels,
++    symbol_offset_y: Pixels,
+ }
+ 
+ impl WindowsWindowControls {
+     pub fn new(button_height: Pixels) -> Self {
+-        Self { button_height }
++        Self { button_height, symbol_offset_y: px(0.) }
++    }
++
++    pub fn symbol_offset_y(mut self, offset: Pixels) -> Self {
++        self.symbol_offset_y = offset;
++        self
+     }
+ 
+     #[cfg(not(target_os = "windows"))]
+@@ -33,7 +39,7 @@
+ }
+ 
+ impl RenderOnce for WindowsWindowControls {
+-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
++    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+         div()
+             .id("windows-window-controls")
+             .font_family(Self::get_font())
+@@ -43,19 +49,17 @@
+             .content_stretch()
+             .max_h(self.button_height)
+             .min_h(self.button_height)
+-            .child(WindowsCaptionButton::Minimize)
+-            .map(|this| {
+-                this.child(if window.is_maximized() {
+-                    WindowsCaptionButton::Restore
+-                } else {
+-                    WindowsCaptionButton::Maximize
+-                })
+-            })
+-            .child(WindowsCaptionButton::Close)
++            .flex_none()
++            .child(WindowsCaptionButton::Minimize.button(self.symbol_offset_y, window, cx))
++            .child((if window.is_maximized() {
++                WindowsCaptionButton::Restore
++            } else {
++                WindowsCaptionButton::Maximize
++            }).button(self.symbol_offset_y, window, cx))
++            .child(WindowsCaptionButton::Close.button(self.symbol_offset_y, window, cx))
+     }
+ }
+ 
+-#[derive(IntoElement)]
+ enum WindowsCaptionButton {
+     Minimize,
+     Restore,
+@@ -94,8 +98,8 @@
+     }
+ }
+ 
+-impl RenderOnce for WindowsCaptionButton {
+-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
++impl WindowsCaptionButton {
++    fn button(self, offset: Pixels, window: &Window, cx: &App) -> impl IntoElement {
+         let enabled = match &self {
+             Self::Minimize => window.is_minimizable(),
+             Self::Restore | Self::Maximize => window.is_resizable(),
+@@ -143,6 +147,6 @@
+                     .active(|style| style.bg(active_bg).text_color(active_fg))
+             })
+             .window_control_area(self.control_area())
+-            .child(self.icon())
++            .child(div().relative().top(offset).child(self.icon()))
+     }
+ }
+--- a/crates/workspace/src/dock.rs
++++ b/crates/workspace/src/dock.rs
+@@ -1338,7 +1338,7 @@
+                     Axis::Horizontal => this.w_full().h_full().flex_row(),
+                     Axis::Vertical => this.h_full().w_full().flex_col(),
+                 })
+-                .map(|this| match self.position() {
++                .when(cx.try_global::<crate::EditorFrame>().is_none(), |this| match self.position() {
+                     DockPosition::Left => this.border_r_1(),
+                     DockPosition::Right => this.border_l_1(),
+                     DockPosition::Bottom => this.border_t_1(),
+--- a/crates/workspace/src/pane.rs
++++ b/crates/workspace/src/pane.rs
+@@ -3136,6 +3136,22 @@
+                     ),
+             );
+ 
++        self.tab_with_context_menu(cx.entity(), ix, tab.into_any_element(), None, cx)
++    }
++
++    /// Attach the same item commands to tabs drawn by a host's title bar or sidebar.
++    pub fn tab_with_context_menu(
++        &self,
++        owner: Entity<Pane>,
++        ix: usize,
++        tab: AnyElement,
++        host_action: Option<(SharedString, Box<dyn Action>)>,
++        cx: &App,
++    ) -> AnyElement {
++        let item = self.items[ix].as_ref();
++        let item_id = item.item_id();
++        let capability = item.capability(cx);
++        let can_toggle_read_only = item.read_only_toggle_buffer(cx).is_some();
+         let single_entry_to_resolve = (self.items[ix].buffer_kind(cx) == ItemBufferKind::Singleton)
+             .then(|| self.items[ix].project_entry_ids(cx).get(0).copied())
+             .flatten();
+@@ -3150,7 +3166,7 @@
+         let has_clean_items = self.items.iter().any(|item| !item.is_dirty(cx));
+         let is_pinned = self.is_tab_pinned(ix);
+ 
+-        let pane = cx.entity().downgrade();
++        let pane = owner.downgrade();
+         let menu_context = item.item_focus_handle(cx);
+         let item_handle = item.boxed_clone();
+ 
+@@ -3159,7 +3175,10 @@
+             .menu(move |window, cx| {
+                 let pane = pane.clone();
+                 let menu_context = menu_context.clone();
+-                let extra_actions = item_handle.tab_extra_context_menu_actions(window, cx);
++                let mut extra_actions = item_handle.tab_extra_context_menu_actions(window, cx);
++                if let Some((label, action)) = &host_action {
++                    extra_actions.push((label.clone(), action.boxed_clone()));
++                }
+                 ContextMenu::build(window, cx, move |mut menu, window, cx| {
+                     let close_active_item_action = CloseActiveItem {
+                         save_intent: None,
+@@ -3514,7 +3533,7 @@
+ 
+                     menu.context(menu_context)
+                 })
+-            })
++            }).into_any_element()
+     }
+ 
+     fn render_tab_bar(&mut self, window: &mut Window, cx: &mut Context<Pane>) -> AnyElement {
+@@ -4636,7 +4655,7 @@
+                     cx.propagate();
+                 }
+             }))
+-            .when(self.active_item().is_some() && display_tab_bar, |pane| {
++            .when(display_tab_bar && (self.active_item().is_some() || cx.has_global::<crate::EditorFrame>()), |pane| {
+                 pane.child((self.render_tab_bar.clone())(self, window, cx))
+             })
+             .child({
+@@ -4691,6 +4710,12 @@
+                             }
+                         }
+                         .focus_follows_mouse(self.focus_follows_mouse, cx)
++                    })
++                    .when_some(cx.try_global::<crate::EditorFrame>(), |body, frame| {
++                        if let Some(ws) = self.workspace.upgrade() {
++                            let workspace = ws.read(cx);
++                            body.when(workspace.panes().len() > 1, |body| body.child((frame.corner_overlay)(frame.radius, (frame.joined_title)(workspace, cx))))
++                        } else { body }
+                     })
+                     .child(
+                         // drag target
+--- a/crates/workspace/src/pane_group.rs
++++ b/crates/workspace/src/pane_group.rs
+@@ -973,7 +973,21 @@
+                 if result.contains_active_pane {
+                     contains_active_pane = true;
+                 }
+-                result.element.into_any_element()
++                if let Some(frame) = cx.try_global::<crate::EditorFrame>() {
++                    let gap = frame.gap / 2.;
++                    div().size_full()
++                        .when(ix > 0, |cell| match self.axis {
++                            Axis::Horizontal => cell.pl(gap),
++                            Axis::Vertical => cell.pt(gap),
++                        })
++                        .when(ix + 1 < self.members.len(), |cell| match self.axis {
++                            Axis::Horizontal => cell.pr(gap),
++                            Axis::Vertical => cell.pb(gap),
++                        })
++                        .child(result.element).into_any_element()
++                } else {
++                    result.element
++                }
+             })
+             .collect::<Vec<_>>();
+ 
+--- a/crates/workspace/src/status_bar.rs
++++ b/crates/workspace/src/status_bar.rs
+@@ -149,7 +149,9 @@
+             .w_full()
+             .justify_between()
+             .gap(DynamicSpacing::Base08.rems(cx))
+-            .p(DynamicSpacing::Base04.rems(cx))
++            .map(|bar| if let Some(frame) = cx.try_global::<crate::EditorFrame>() {
++                bar.px(frame.inset).py(px(2.))
++            } else { bar.p(DynamicSpacing::Base04.rems(cx)) })
+             .bg(cx.theme().colors().status_bar_background)
+             .map(|el| match window.window_decorations() {
+                 Decorations::Server => el,
+--- a/crates/workspace/src/workspace.rs
++++ b/crates/workspace/src/workspace.rs
+@@ -1650,6 +1650,17 @@
+ /// A `Workspace` usually consists of 1 or more projects, a central pane group, 3 docks and a status bar.
+ /// The `Workspace` owns everybody's state and serves as a default, "global context",
+ /// that can be used to register a global action to be triggered from any place in the window.
++/// Optional spacing around an embedded workspace's editing surface.
++pub struct EditorFrame {
++    pub gap: Pixels,
++    pub radius: Pixels,
++    pub inset: Pixels,
++    pub joined_title: fn(&Workspace, &App) -> bool,
++    pub corner_overlay: fn(Pixels, bool) -> AnyElement,
++}
++
++impl gpui::Global for EditorFrame {}
++
+ pub struct Workspace {
+     weak_self: WeakEntity<Self>,
+     workspace_actions: Vec<Box<dyn Fn(Div, &Workspace, &mut Window, &mut Context<Self>) -> Div>>,
+@@ -2945,6 +2956,22 @@
+ 
+     pub fn set_sidebar_focus_handle(&mut self, handle: Option<FocusHandle>) {
+         self.sidebar_focus_handle = handle;
++    }
++
++    /// Whether this pane owns a leading or trailing window control in its header.
++    pub fn pane_header_corners(&self, pane: &Entity<Pane>) -> (bool, bool) {
++        if self.maximized_pane.as_ref().and_then(WeakEntity::upgrade).as_ref() == Some(pane) {
++            return (true, true);
++        }
++        let mut right = &self.center.root;
++        while let pane_group::Member::Axis(axis) = right {
++            right = if axis.axis == gpui::Axis::Horizontal {
++                axis.members.last().unwrap()
++            } else {
++                &axis.members[0]
++            };
++        }
++        (self.center.first_pane() == *pane, matches!(right, pane_group::Member::Pane(p) if p == pane))
+     }
+ 
+     pub fn status_bar_visible(&self, cx: &App) -> bool {
+@@ -9299,13 +9326,22 @@
+                 this.track_focus(&self.region_focus_handles.editor)
+             })
+             .size_full()
+-            .child(self.center.render(
+-                self.zoomed.as_ref(),
+-                self.maximized_pane.as_ref(),
+-                render_cx,
+-                window,
+-                cx,
+-            ))
++            .map(|region| {
++                let content = self.center.render(self.zoomed.as_ref(), self.maximized_pane.as_ref(), render_cx, window, cx).into_any_element();
++                if let Some(frame) = cx.try_global::<EditorFrame>() {
++                    let joined = (frame.joined_title)(self, cx);
++                    let sidebar_open = self.dock_at_position(DockPosition::Left).read(cx).is_open();
++                    region.pl(if sidebar_open { frame.gap } else { frame.inset })
++                        .pr(frame.inset)
++                        .when(self.panes.len() > 1, |region| region.pt(frame.inset))
++                        .when(!self.status_bar_visible(cx), |region| region.pb(frame.inset))
++                        .bg(cx.theme().colors().panel_background)
++                        .child(div().relative().size_full().overflow_hidden().child(content)
++                            .when(self.panes.len() == 1, |body| body.child((frame.corner_overlay)(frame.radius, joined))))
++                } else {
++                    region.child(content)
++                }
++            })
+     }
+ 
+     pub fn for_window(window: &Window, cx: &App) -> Option<Entity<Workspace>> {
+@@ -10228,9 +10264,9 @@
+                             .flex()
+                             .flex_col()
+                             .overflow_hidden()
+-                            .border_t_1()
+-                            .border_b_1()
+-                            .border_color(colors.border)
++                            .when(cx.try_global::<EditorFrame>().is_none(), |body| {
++                                body.border_t_1().border_b_1().border_color(colors.border)
++                            })
+                             .child({
+                                 let this = cx.entity();
+                                 canvas(

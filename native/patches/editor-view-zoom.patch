@@ -1,0 +1,90 @@
+--- a/crates/editor/src/editor.rs
++++ b/crates/editor/src/editor.rs
+@@ -1044,6 +1044,7 @@
+     needs_initial_data_update: bool,
+     enable_runnables: bool,
+     enable_code_lens: bool,
++    view_zoom: f32,
+     enable_mouse_wheel_zoom: bool,
+     search_results_hold: Option<SearchResultsHold>,
+     show_line_numbers: Option<bool>,
+@@ -1926,6 +1927,7 @@
+             .clone_state(&self.scroll_manager, &my_snapshot, &clone_snapshot, cx);
+         clone.searchable = self.searchable;
+         clone.read_only = self.read_only;
++        clone.view_zoom = self.view_zoom;
+         clone.enable_mouse_wheel_zoom = self.enable_mouse_wheel_zoom;
+         clone.enable_lsp_data = self.enable_lsp_data;
+         clone.needs_initial_data_update = self.enable_lsp_data;
+@@ -2434,6 +2436,7 @@
+             needs_initial_data_update: full_mode,
+             enable_runnables: full_mode,
+             enable_code_lens: full_mode,
++            view_zoom: 1.0,
+             enable_mouse_wheel_zoom: full_mode,
+             show_git_diff_gutter: None,
+             show_code_actions: None,
+@@ -11644,7 +11647,7 @@
+                 font_family: settings.buffer_font.family.clone(),
+                 font_features: settings.buffer_font.features.clone(),
+                 font_fallbacks: settings.buffer_font.fallbacks.clone(),
+-                font_size: settings.buffer_font_size(cx).into(),
++                font_size: (settings.buffer_font_size(cx) * self.view_zoom).into(),
+                 font_weight: settings.buffer_font.weight,
+                 line_height: relative(settings.buffer_line_height.value()),
+                 ..Default::default()
+@@ -11732,6 +11735,24 @@
+     pub fn disable_code_lens(&mut self, cx: &mut Context<Self>) {
+         self.enable_code_lens = false;
+         self.clear_code_lenses(cx);
++    }
++
++    /// Scale relative to the configured buffer font size, local to this view.
++    pub fn view_zoom(&self) -> f32 { self.view_zoom }
++
++    pub fn set_view_zoom(&mut self, factor: f32, cx: &mut Context<Self>) {
++        if factor.is_finite() {
++            let factor = factor.clamp(0.25, 5.0);
++            if self.view_zoom != factor {
++                self.view_zoom = factor;
++                cx.emit(EditorEvent::ViewZoomChanged);
++                cx.notify();
++            }
++        }
++    }
++
++    pub fn step_view_zoom(&mut self, steps: f32, cx: &mut Context<Self>) {
++        self.set_view_zoom((self.view_zoom * 10.0 + steps).round() / 10.0, cx);
+     }
+ 
+     pub fn disable_mouse_wheel_zoom(&mut self) {
+@@ -12720,6 +12741,8 @@
+ 
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ pub enum EditorEvent {
++    /// The magnification of this individual view changed.
++    ViewZoomChanged,
+     /// Emitted when the stored review comments change (added, removed, or updated).
+     ReviewCommentsChanged {
+         /// The new total count of review comments.
+--- a/crates/editor/src/element/mouse.rs
++++ b/crates/editor/src/element/mouse.rs
+@@ -510,7 +510,17 @@
+                         && editor.read(cx).enable_mouse_wheel_zoom
+                         && EditorSettings::get_global(cx).mouse_wheel_zoom
+                     {
+-                        theme_settings::adjust_buffer_font_size_for_scroll(event.delta, cx);
++                        if cx.try_global::<crate::EditorDisplayOptions>().is_some() {
++                            let delta = match event.delta {
++                                gpui::ScrollDelta::Pixels(point) => f32::from(point.y),
++                                gpui::ScrollDelta::Lines(point) => point.y,
++                            };
++                            if delta != 0.0 {
++                                editor.update(cx, |editor, cx| editor.step_view_zoom(delta.signum(), cx));
++                            }
++                        } else {
++                            theme_settings::adjust_buffer_font_size_for_scroll(event.delta, cx);
++                        }
+                         cx.stop_propagation();
+                     } else {
+                         let scroll_sensitivity = {

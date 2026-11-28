@@ -1,0 +1,62 @@
+--- a/crates/gpui_windows/src/events.rs
++++ b/crates/gpui_windows/src/events.rs
+@@ -1017,12 +1017,13 @@
+         let dpi = unsafe { GetDpiForWindow(handle) };
+         // We do not use the OS title bar, so the default `DefWindowProcW` will only register a 1px edge for resizes
+         // We need to calculate the frame thickness ourselves and do the hit test manually.
+-        let frame_y = get_frame_thicknessx(dpi);
++        let frame_y = get_frame_thicknessx(dpi)
++            .min((5. * self.state.scale_factor.get()).round() as i32);
+         let frame_x = get_frame_thicknessy(dpi);
+         if self.is_resizable
+             && !self.state.is_maximized()
+             && 0 <= cursor_point.y
+-            && cursor_point.y <= frame_y
++            && cursor_point.y < frame_y
+         {
+             // x-axis actually goes from -frame_x to 0
+             return Some(if cursor_point.x <= 0 {
+--- a/crates/workspace/src/pane_group.rs
++++ b/crates/workspace/src/pane_group.rs
+@@ -1348,6 +1348,7 @@
+             let total_flex = len as f32;
+ 
+             let mut origin = bounds.origin;
++            let mut allocated_flex = 0.;
+             let space_per_flex = bounds.size.along(self.axis) / total_flex;
+ 
+             let mut bounding_boxes = self.bounding_boxes.lock();
+@@ -1358,12 +1359,16 @@
+                 children: Vec::new(),
+             };
+             for (ix, mut child) in mem::take(&mut self.children).into_iter().enumerate() {
+-                let child_flex = flexes[ix];
+-
+-                let child_size = bounds
+-                    .size
+-                    .apply_along(self.axis, |_| space_per_flex * child_flex)
+-                    .map(|d| d.round());
++                allocated_flex += flexes[ix];
++                // Round each shared boundary once. The last pane always ends at
++                // the frame edge, including at fractional DPI and nested splits.
++                let end = if ix + 1 == len {
++                    bounds.size.along(self.axis)
++                } else {
++                    (space_per_flex * allocated_flex).round()
++                };
++                let used = origin.along(self.axis) - bounds.origin.along(self.axis);
++                let child_size = bounds.size.apply_along(self.axis, |_| end - used);
+ 
+                 let child_bounds = Bounds {
+                     origin,
+--- a/crates/workspace/src/status_bar.rs
++++ b/crates/workspace/src/status_bar.rs
+@@ -150,7 +150,7 @@
+             .justify_between()
+             .gap(DynamicSpacing::Base08.rems(cx))
+             .map(|bar| if let Some(frame) = cx.try_global::<crate::EditorFrame>() {
+-                bar.px(frame.inset).py(px(2.))
++                bar.px(frame.inset).pt(frame.gap).pb(frame.inset)
+             } else { bar.p(DynamicSpacing::Base04.rems(cx)) })
+             .bg(cx.theme().colors().status_bar_background)
+             .map(|el| match window.window_decorations() {

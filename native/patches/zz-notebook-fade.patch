@@ -1,0 +1,87 @@
+--- a/crates/gpui/src/elements/text.rs
++++ b/crates/gpui/src/elements/text.rs
+@@ -643,6 +643,7 @@
+                         });
+ 
+                         match text_overflow {
++                            TextOverflow::Fade => (None, "".into(), TruncateFrom::End),
+                             TextOverflow::Truncate(s) => (width, s, TruncateFrom::End),
+                             TextOverflow::TruncateStart(s) => (width, s, TruncateFrom::Start),
+                             TextOverflow::TruncateMiddle(s) => (width, s, TruncateFrom::Middle),
+@@ -815,15 +816,31 @@
+                 .log_err();
+             }
+             if matches!(pass, TextPaintPass::All | TextPaintPass::Foreground) {
+-                line.paint(
+-                    line_origin,
+-                    line_height,
+-                    text_style.text_align,
+-                    Some(bounds),
+-                    window,
+-                    cx,
+-                )
+-                .log_err();
++                let paint = |window: &mut Window, cx: &mut App| {
++                    line.paint(line_origin, line_height, text_style.text_align, Some(bounds), window, cx).log_err();
++                };
++                let visible = bounds.intersect(&window.content_mask().bounds);
++                if matches!(text_style.text_overflow, Some(TextOverflow::Fade))
++                    && line_origin.x + line.size(line_height).width > visible.right()
++                    && visible.size.width > crate::px(0.)
++                {
++                    // Clip the shaped line in strips, retaining subpixel glyph positions
++                    // and the actual background of the hovered or selected row.
++                    let width = visible.size.width.min(crate::px(12.));
++                    let start = visible.right() - width;
++                    let mask = |left, right| Some(crate::ContentMask { bounds: crate::Bounds::from_corners(
++                        crate::point(left, visible.top()), crate::point(right, visible.bottom())) });
++                    window.with_content_mask(mask(visible.left(), start), |w| paint(w, cx));
++                    for i in 0..8 {
++                        let left = start + width * (i as f32 / 8.);
++                        let right = start + width * ((i + 1) as f32 / 8.);
++                        window.with_content_mask(mask(left, right), |w| {
++                            w.with_element_opacity(Some(1. - (i as f32 + 0.5) / 8.), |w| paint(w, cx))
++                        });
++                    }
++                } else {
++                    paint(window, cx);
++                }
+             }
+             line_origin.y += line.size(line_height).height;
+         }
+--- a/crates/gpui/src/style.rs
++++ b/crates/gpui/src/style.rs
+@@ -405,6 +405,8 @@
+ /// How to truncate text that overflows the width of the element
+ #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+ pub enum TextOverflow {
++    /// Clip at the visible edge and fade the final glyphs into the background.
++    Fade,
+     /// Truncate the text at the end when it doesn't fit, and represent this truncation by
+     /// displaying the provided string (e.g., "very long te…").
+     Truncate(SharedString),
+--- a/crates/gpui/src/styled.rs
++++ b/crates/gpui/src/styled.rs
+@@ -91,6 +91,12 @@
+         self
+     }
+ 
++    /// Fade overflowing text at the trailing edge of its content mask.
++    fn text_fade(mut self) -> Self {
++        self.text_style().text_overflow = Some(TextOverflow::Fade);
++        self
++    }
++
+     /// Sets the truncate overflowing text with an ellipsis (…) at the start if needed.
+     /// Typically more adequate for file paths where the end is more important than the beginning.
+     /// Note: This doesn't exist in Tailwind CSS.
+--- a/crates/project_panel/src/project_panel.rs
++++ b/crates/project_panel/src/project_panel.rs
+@@ -6858,6 +6858,7 @@
+                     } else {
+                         h_flex()
+                             .h_6()
++                            .when(cx.has_global::<EntryCustomization>(), |row| row.min_w_0().overflow_hidden().text_fade())
+                             .map(|this| match self.state.ancestors.get(&entry_id) {
+                                 Some(folded_ancestors) => {
+                                     this.children(self.render_folder_elements(

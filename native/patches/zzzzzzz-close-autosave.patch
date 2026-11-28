@@ -1,0 +1,28 @@
+--- a/crates/workspace/src/pane.rs
++++ b/crates/workspace/src/pane.rs
+@@ -2414,12 +2414,15 @@
+                 }
+             }
+         } else if is_dirty && (can_save || can_save_as) {
++            let mut format = should_format;
+             if save_intent == SaveIntent::Close {
+                 let will_autosave = cx.update(|_window, cx| {
+                     item.can_autosave(cx)
+                         && item.autosave_setting(cx).should_save_on_close()
+                 })?;
+-                if !will_autosave {
++                if will_autosave {
++                    format = false;
++                } else {
+                     let item_id = item.item_id();
+                     let answer_task = pane.update_in(cx, |pane, window, cx| {
+                         if pane.save_modals_spawned.insert(item_id) {
+@@ -2478,7 +2481,7 @@
+                     pane.unpreview_item_if_preview(item.item_id());
+                     item.save(
+                         SaveOptions {
+-                            format: should_format,
++                            format,
+                             force_format,
+                             autosave: false,
+                         },

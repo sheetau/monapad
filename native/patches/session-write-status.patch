@@ -1,0 +1,58 @@
+--- a/crates/editor/src/editor.rs
++++ b/crates/editor/src/editor.rs
+@@ -1143,6 +1143,7 @@
+     show_git_blame_inline_delay_task: Option<Task<()>>,
+     git_blame_inline_enabled: bool,
+     buffer_serialization: Option<BufferSerialization>,
++    last_recovery_write: Option<(clock::Global, bool)>,
+     show_selection_menu: Option<bool>,
+     blame: Option<Entity<GitBlame>>,
+     blame_subscription: Option<Subscription>,
+@@ -2537,6 +2538,7 @@
+             show_git_blame_inline_delay_task: None,
+             git_blame_inline_enabled: full_mode
+                 && ProjectSettings::get_global(cx).git.inline_blame.enabled,
++            last_recovery_write: None,
+             buffer_serialization: is_minimap.not().then(|| {
+                 BufferSerialization::new(
+                     ProjectSettings::get_global(cx)
+@@ -8971,6 +8973,12 @@
+             .max_point()
+     }
+ 
++    /// Result of writing the current working revision to the session database.
++    /// None means it has not finished writing this revision.
++    pub fn recovery_write_result(&self, buffer: &Buffer) -> Option<bool> {
++        self.last_recovery_write.as_ref().and_then(|(version, stored)| (*version == buffer.version()).then_some(*stored))
++    }
++
+     pub fn text(&self, cx: &App) -> String {
+         self.buffer.read(cx).read(cx).text()
+     }
+--- a/crates/editor/src/items.rs
++++ b/crates/editor/src/items.rs
+@@ -1547,7 +1547,8 @@
+         let snapshot = buffer.read(cx).snapshot();
+ 
+         let db = EditorDb::global(cx);
+-        Some(cx.background_spawn(async move {
++        let revision = buffer.read(cx).version();
++        let write = cx.background_spawn(async move {
+             let (contents, language) = if serialize_dirty_buffers && is_dirty {
+                 let contents = snapshot.text();
+                 let language = snapshot.language().and_then(|language| {
+@@ -1576,6 +1577,14 @@
+             db.save_serialized_editor(item_id, workspace_id, editor)
+                 .await
+                 .context("failed to save serialized editor")
++        });
++        Some(cx.spawn(async move |editor, cx| {
++            let result = write.await;
++            let _ = editor.update(cx, |editor, cx| {
++                editor.last_recovery_write = Some((revision, serialize_dirty_buffers && is_dirty && result.is_ok()));
++                cx.notify();
++            });
++            result
+         }))
+     }
+ 

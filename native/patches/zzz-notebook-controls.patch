@@ -1,0 +1,135 @@
+--- a/crates/project_panel/src/project_panel.rs
++++ b/crates/project_panel/src/project_panel.rs
+@@ -2482,6 +2482,22 @@
+ 
+     fn new_file(&mut self, _: &NewFile, window: &mut Window, cx: &mut Context<Self>) {
+         self.add_entry(false, window, cx)
++    }
++
++    /// Start the inline rename in the notebook, even when the editor held focus.
++    pub fn new_directory_in(&mut self, root: &Path, window: &mut Window, cx: &mut Context<Self>) {
++        let valid = self.selected_entry(cx).is_some_and(|(tree, _)| tree.abs_path().as_ref() == root);
++        if !valid {
++            self.selection = self.project.read(cx).visible_worktrees(cx)
++                .find_map(|tree| {
++                    let tree = tree.read(cx);
++                    (tree.abs_path().as_ref() == root).then(|| Some(SelectedEntry {
++                        worktree_id: tree.id(), entry_id: tree.root_entry()?.id,
++                    })).flatten()
++                });
++        }
++        self.focus_handle(cx).focus(window, cx);
++        self.add_entry(true, window, cx);
+     }
+ 
+     fn new_directory(&mut self, _: &NewDirectory, window: &mut Window, cx: &mut Context<Self>) {
+@@ -8377,11 +8393,11 @@
+     fn icon(&self, _: &Window, cx: &App) -> Option<IconName> {
+         ProjectPanelSettings::get_global(cx)
+             .button
+-            .then_some(IconName::FileTree)
++            .then_some(if cx.has_global::<EntryCustomization>() { IconName::ThreadsSidebarLeftClosed } else { IconName::FileTree })
+     }
+ 
+     fn icon_tooltip(&self, _window: &Window, _cx: &App) -> Option<&'static str> {
+-        Some("Project Panel")
++        Some(if _cx.has_global::<EntryCustomization>() { "Sidebar" } else { "Project Panel" })
+     }
+ 
+     fn toggle_action(&self) -> Box<dyn Action> {
+--- a/crates/workspace/src/dock.rs
++++ b/crates/workspace/src/dock.rs
+@@ -403,7 +403,11 @@
+     window: &mut Window,
+     cx: &mut App,
+ ) -> (&'static str, PanelSizeState) {
+-    let size = size.map(|size| size.max(RESIZE_HANDLE_SIZE).round());
++    let size = size.map(|size| {
++        if position == DockPosition::Left && cx.has_global::<crate::EditorFrame>() {
++            size.clamp(px(200.), px(300.)).round()
++        } else { size.max(RESIZE_HANDLE_SIZE).round() }
++    });
+     let uses_flexible_width = panel_uses_flexible_width(position, entry.panel.as_ref(), window, cx);
+     if uses_flexible_width {
+         entry.size_state.flex = flex;
+--- a/crates/workspace/src/workspace.rs
++++ b/crates/workspace/src/workspace.rs
+@@ -9130,7 +9130,10 @@
+         if let Some(panel) = dock.active_panel().filter(|_| fraction > 0.) {
+             let size_state = dock.stored_panel_size_state(panel.as_ref());
+             let min_size = panel.min_size(window, cx);
+-            if position.axis() == Axis::Horizontal {
++            if position == DockPosition::Left && cx.has_global::<EditorFrame>() {
++                let width = size_state.and_then(|s| s.size).unwrap_or_else(|| panel.default_size(window,cx));
++                container = container.flex_none().min_w_0().w(width.clamp(px(200.),px(300.)) * fraction);
++            } else if position.axis() == Axis::Horizontal {
+                 let use_flexible = panel.has_flexible_size(window, cx);
+                 let flex_grow = if use_flexible {
+                     size_state
+--- a/crates/ui/src/components/context_menu.rs
++++ b/crates/ui/src/components/context_menu.rs
+@@ -431,7 +431,7 @@
+                     keep_open_on_confirm: true,
+                     rebuild_parent_on_confirm: false,
+                     fixed_width: None,
+-                    spacing: ListItemSpacing::default(),
++                    spacing: ListItemSpacing::Comfortable,
+                     main_menu: None,
+                     main_menu_observed_bounds: Rc::new(Cell::new(None)),
+                     documentation_aside: None,
+@@ -1407,7 +1407,7 @@
+                 keep_open_on_confirm: false,
+                 rebuild_parent_on_confirm: false,
+                 fixed_width: None,
+-                spacing: ListItemSpacing::default(),
++                spacing: ListItemSpacing::Comfortable,
+                 documentation_aside: None,
+                 aside_trigger_bounds: Rc::new(RefCell::new(HashMap::default())),
+                 main_menu: Some(parent_entity),
+@@ -1539,7 +1539,7 @@
+         // focus, so we mark the selected item unconditionally here.
+         let is_active_descendant = |selectable: bool| selectable && Some(ix) == self.selected_index;
+         match item {
+-            ContextMenuItem::Separator => ListSeparator.into_any_element(),
++            ContextMenuItem::Separator => div().my(px(4.)).w_full().h_px().bg(cx.theme().colors().border_variant).into_any_element(),
+             ContextMenuItem::EmbeddedView(view) => view.clone().into_any_element(),
+             ContextMenuItem::Header(header) => ListSubHeader::new(header.clone())
+                 .inset(true)
+@@ -2293,7 +2293,7 @@
+             keep_open_on_confirm: false,
+             rebuild_parent_on_confirm: false,
+             fixed_width: None,
+-            spacing: ListItemSpacing::default(),
++            spacing: ListItemSpacing::Comfortable,
+             main_menu: None,
+             main_menu_observed_bounds: Rc::new(Cell::new(None)),
+             documentation_aside: None,
+--- a/crates/ui/src/components/list/list_item.rs
++++ b/crates/ui/src/components/list/list_item.rs
+@@ -10,6 +10,7 @@
+ pub enum ListItemSpacing {
+     #[default]
+     Dense,
++    Comfortable,
+     ExtraDense,
+     Sparse,
+ }
+@@ -364,6 +365,7 @@
+                     .px(DynamicSpacing::Base06.rems(cx))
+                     .map(|this| match self.spacing {
+                         ListItemSpacing::Dense => this,
++                        ListItemSpacing::Comfortable => this.py(gpui::px(2.)),
+                         ListItemSpacing::ExtraDense => this.py_neg_px(),
+                         ListItemSpacing::Sparse => this.py_1(),
+                     })
+--- a/crates/workspace/src/status_bar.rs
++++ b/crates/workspace/src/status_bar.rs
+@@ -194,7 +194,7 @@
+         cx: &mut Context<Self>,
+     ) -> impl IntoElement {
+         h_flex()
+-            .when(!cx.has_global::<crate::EditorFrame>(), |bar| bar.gap_1())
++            .gap(px(2.))
+             .min_w_0()
+             .overflow_x_hidden()
+             .when(

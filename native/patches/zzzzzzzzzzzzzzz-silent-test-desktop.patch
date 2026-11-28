@@ -1,0 +1,57 @@
+--- a/crates/gpui_windows/src/window.rs
++++ b/crates/gpui_windows/src/window.rs
+@@ -31,6 +31,11 @@
+ use crate::direct_manipulation::DirectManipulationHandler;
+ use crate::*;
+ use gpui::*;
++
++/// Set only in the child environment created by Monapad's isolated GUI runner.
++pub(crate) fn silent_test_desktop() -> bool {
++    std::env::var_os("MONAPAD_SILENT_TEST_DESKTOP").as_deref() == Some(std::ffi::OsStr::new("1"))
++}
+ 
+ pub(crate) struct WindowsWindow(pub Rc<WindowsWindowInner>);
+ 
+@@ -763,7 +768,19 @@
+                         }
+                     };
+                     config.pszWindowTitle = title;
+-                    config.Anonymous1.pszMainIcon = main_icon;
++                    if silent_test_desktop() {
++                        // A predefined TD_* identifier also requests a system sound.
++                        // A shared icon handle draws the same symbol without the notification.
++                        let resource = match level {
++                            PromptLevel::Info => IDI_INFORMATION,
++                            PromptLevel::Warning => IDI_WARNING,
++                            PromptLevel::Critical => IDI_ERROR,
++                        };
++                        config.dwFlags = config.dwFlags | TDF_USE_HICON_MAIN;
++                        config.Anonymous1.hMainIcon = LoadIconW(None, resource).unwrap_or_default();
++                    } else {
++                        config.Anonymous1.pszMainIcon = main_icon;
++                    }
+                     let instruction = HSTRING::from(msg);
+                     config.pszMainInstruction = PCWSTR::from_raw(instruction.as_ptr());
+                     let hints_encoded;
+@@ -1083,7 +1100,9 @@
+ 
+     fn play_system_bell(&self) {
+         // MB_OK: The sound specified as the Windows Default Beep sound.
+-        let _ = unsafe { MessageBeep(MB_OK) };
++        if !silent_test_desktop() {
++            let _ = unsafe { MessageBeep(MB_OK) };
++        }
+     }
+ 
+     fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
+--- a/crates/gpui_windows/src/events.rs
++++ b/crates/gpui_windows/src/events.rs
+@@ -146,6 +146,8 @@
+             }
+             WM_MOUSEWHEEL => self.handle_mouse_wheel_msg(handle, wparam, lparam),
+             WM_MOUSEHWHEEL => self.handle_mouse_horizontal_wheel_msg(handle, wparam, lparam),
++            // DefWindowProc beeps on unmatched menu mnemonics.
++            WM_MENUCHAR if crate::window::silent_test_desktop() => Some((MNC_CLOSE << 16) as isize),
+             WM_SYSKEYUP => self.handle_syskeyup_msg(wparam, lparam),
+             WM_KEYUP => self.handle_keyup_msg(wparam, lparam),
+             WM_CHAR => self.handle_char_msg(wparam),

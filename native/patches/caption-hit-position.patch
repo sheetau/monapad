@@ -1,0 +1,91 @@
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -1364,6 +1364,9 @@
+     fn on_display_changed(&self, callback: Box<dyn FnMut()>);
+     fn on_should_close(&self, callback: Box<dyn FnMut() -> bool>);
+     fn on_hit_test_window_control(&self, callback: Box<dyn FnMut() -> Option<WindowControlArea>>);
++
++    /// Client position from a platform's synchronous non-client hit test, if available.
++    fn window_control_hit_position(&self) -> Option<Point<Pixels>> { None }
+     fn on_close(&self, callback: Box<dyn FnOnce()>);
+     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>);
+     fn on_button_layout_changed(&self, _callback: Box<dyn FnMut()>) {}
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -2296,8 +2296,11 @@
+             Box::new(move || {
+                 handle
+                     .update(&mut cx, |_, window, _cx| {
++                        let hit = window.platform_window.window_control_hit_position()
++                            .map(|point| window.rendered_frame.hit_test(point));
++                        let hit = hit.as_ref().unwrap_or(&window.mouse_hit_test);
+                         for (area, hitbox) in &window.rendered_frame.window_control_hitboxes {
+-                            if window.mouse_hit_test.ids.contains(&hitbox.id) {
++                            if hit.ids.contains(&hitbox.id) {
+                                 return Some(*area);
+                             }
+                         }
+--- a/crates/gpui_windows/src/events.rs
++++ b/crates/gpui_windows/src/events.rs
+@@ -976,9 +976,19 @@
+             return None;
+         }
+ 
++        let mut cursor_point = POINT {
++            x: lparam.signed_loword().into(),
++            y: lparam.signed_hiword().into(),
++        };
++
++        unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
++        self.state.control_hit_position.set(Some(logical_point(
++            cursor_point.x as f32, cursor_point.y as f32, self.state.scale_factor.get(),
++        )));
+         let callback = self.state.callbacks.hit_test_window_control.take();
+         let drag_area = if let Some(mut callback) = callback {
+             let area = callback();
++            self.state.control_hit_position.set(None);
+             self.state
+                 .callbacks
+                 .hit_test_window_control
+@@ -1008,12 +1018,6 @@
+         // We need to calculate the frame thickness ourselves and do the hit test manually.
+         let frame_y = get_frame_thicknessx(dpi);
+         let frame_x = get_frame_thicknessy(dpi);
+-        let mut cursor_point = POINT {
+-            x: lparam.signed_loword().into(),
+-            y: lparam.signed_hiword().into(),
+-        };
+-
+-        unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
+         if self.is_resizable
+             && !self.state.is_maximized()
+             && 0 <= cursor_point.y
+--- a/crates/gpui_windows/src/window.rs
++++ b/crates/gpui_windows/src/window.rs
+@@ -51,6 +51,7 @@
+     pub appearance: Cell<WindowAppearance>,
+     pub background_appearance: Cell<WindowBackgroundAppearance>,
+     pub scale_factor: Cell<f32>,
++    pub control_hit_position: Cell<Option<Point<Pixels>>>,
+     pub restore_from_minimized: Cell<Option<Box<dyn FnMut(RequestFrameOptions)>>>,
+ 
+     pub callbacks: Callbacks,
+@@ -167,6 +168,7 @@
+             appearance: Cell::new(appearance),
+             background_appearance: Cell::new(WindowBackgroundAppearance::Opaque),
+             scale_factor: Cell::new(scale_factor),
++            control_hit_position: Cell::new(None),
+             restore_from_minimized: Cell::new(restore_from_minimized),
+             min_size,
+             callbacks,
+@@ -689,6 +691,10 @@
+ 
+     fn display(&self) -> Option<Rc<dyn PlatformDisplay>> {
+         Some(Rc::new(self.state.display.get()))
++    }
++
++    fn window_control_hit_position(&self) -> Option<Point<Pixels>> {
++        self.state.control_hit_position.get()
+     }
+ 
+     fn mouse_position(&self) -> Point<Pixels> {

@@ -1,0 +1,37 @@
+--- a/crates/language/src/buffer.rs
++++ b/crates/language/src/buffer.rs
+@@ -1748,6 +1748,22 @@
+         }
+     }
+ 
++    /// The host verified this revision against disk. Keep text and undo history intact.
++    pub fn acknowledge_disk_revision(
++        &mut self,
++        version: clock::Global,
++        mtime: MTime,
++        cx: &mut Context<Self>,
++    ) {
++        self.saved_version = version.clone();
++        self.has_unsaved_edits.set((version, false));
++        self.saved_mtime = Some(mtime);
++        self.has_conflict = false;
++        self.was_changed();
++        cx.emit(BufferEvent::DirtyChanged);
++        cx.notify();
++    }
++
+     /// This method is called to signal that the buffer has been reloaded.
+     pub fn did_reload(
+         &mut self,
+@@ -1781,6 +1797,11 @@
+             let new_state = new_file.disk_state();
+             if old_state != new_state {
+                 file_changed = true;
++                // Keep a dirty buffer protected until the host verifies the disk
++                // revision, even if its mtime went backwards or the user presses Undo.
++                if was_dirty && matches!(new_state, DiskState::Present { .. }) {
++                    self.has_conflict = true;
++                }
+                 if !was_dirty && matches!(new_state, DiskState::Present { .. }) {
+                     cx.emit(BufferEvent::ReloadNeeded)
+                 }

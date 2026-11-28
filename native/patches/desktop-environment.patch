@@ -1,0 +1,16 @@
+--- a/crates/project/src/project.rs
++++ b/crates/project/src/project.rs
+@@ -1324,7 +1324,12 @@
+             });
+ 
+             let environment = cx.new(|cx| {
+-                ProjectEnvironment::new(env, worktree_store.downgrade(), None, false, cx)
++                // A local notebook inherits the desktop environment. Opening or restoring a file
++                // must never launch a login shell or re-execute the application.
++                let inherited = env.unwrap_or_else(|| std::env::vars_os().filter_map(|(key, value)| {
++                    Some((key.into_string().ok()?, value.into_string().ok()?))
++                }).collect());
++                ProjectEnvironment::new(Some(inherited), worktree_store.downgrade(), None, false, cx)
+             });
+             let manifest_tree = ManifestTree::new(worktree_store.clone(), cx);
+             let toolchain_store = cx.new(|cx| {

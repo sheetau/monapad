@@ -1,0 +1,12 @@
+--- a/crates/theme_settings/src/theme_settings.rs
++++ b/crates/theme_settings/src/theme_settings.rs
+@@ -322,6 +322,9 @@
+     );
+     theme::apply_theme_color_defaults(&mut theme_colors_refinement, &refined_player_colors);
+     refined_theme_colors.refine(&theme_colors_refinement);
++    if theme_colors_refinement.link_text_hover.is_none() {
++        refined_theme_colors.link_text_hover = refined_theme_colors.text_accent;
++    }
+ 
+     let mut refined_accent_colors = match theme.appearance {
+         AppearanceContent::Light => AccentColors::light(),

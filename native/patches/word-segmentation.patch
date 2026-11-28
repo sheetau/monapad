@@ -1,0 +1,87 @@
+--- a/crates/multi_buffer/src/multi_buffer.rs
++++ b/crates/multi_buffer/src/multi_buffer.rs
+@@ -3459,6 +3459,14 @@
+ }
+ 
+ impl EventEmitter<Event> for MultiBuffer {}
++
++/// Optional line-local word segmentation for hosts with a morphological dictionary.
++pub type WordSegmenter = fn(&str, usize, Bias) -> Option<Range<usize>>;
++static WORD_SEGMENTER: std::sync::RwLock<Option<WordSegmenter>> = std::sync::RwLock::new(None);
++
++pub fn set_word_segmenter(segmenter: Option<WordSegmenter>) {
++    *WORD_SEGMENTER.write().unwrap() = segmenter;
++}
+ 
+ impl MultiBufferSnapshot {
+     pub fn text(&self) -> String {
+@@ -4180,12 +4188,27 @@
+         prev_char_kind.zip(next_char_kind) == Some((CharKind::Word, CharKind::Word))
+     }
+ 
++    pub fn segmented_word(&self, point: Point, bias: Bias) -> Option<Range<MultiBufferOffset>> {
++        let segment = (*WORD_SEGMENTER.read().unwrap())?;
++        let start = self.point_to_offset(Point::new(point.row, 0));
++        let length = self.line_len(MultiBufferRow(point.row)) as usize;
++        let line: String = self.text_for_range(start..start + length).collect();
++        let range = segment(&line, point.column as usize, bias)?;
++        Some(start + range.start..start + range.end)
++    }
++
+     pub fn surrounding_word<T: ToOffset>(
+         &self,
+         start: T,
+         scope_context: Option<CharScopeContext>,
+     ) -> (Range<MultiBufferOffset>, Option<CharKind>) {
+         let mut start = start.to_offset(self);
++        if scope_context.is_none()
++            && let Some(range) = self.segmented_word(self.offset_to_point(start), Bias::Right)
++        {
++            let kind = self.chars_at(range.start).next().map(|ch| self.char_classifier_at(start).kind(ch));
++            return (range, kind);
++        }
+         let mut end = start;
+         let mut next_chars = self.chars_at(start).peekable();
+         let mut prev_chars = self.reversed_chars_at(start).peekable();
+--- a/crates/editor/src/movement.rs
++++ b/crates/editor/src/movement.rs
+@@ -259,6 +259,9 @@
+     skip_punctuation: bool,
+ ) -> DisplayPoint {
+     let raw_point = point.to_point(map);
++    if let Some(range) = map.buffer_snapshot().segmented_word(raw_point, Bias::Left) {
++        return map.clip_point(range.start.to_display_point(map), Bias::Left);
++    }
+     let classifier = map.buffer_snapshot().char_classifier_at(raw_point);
+ 
+     let mut is_first_iteration = true;
+@@ -283,6 +286,9 @@
+ /// uppercase letter, lowercase letter, '_' character, language-specific word character (like '-' in CSS) or newline.
+ pub fn previous_word_start_or_newline(map: &DisplaySnapshot, point: DisplayPoint) -> DisplayPoint {
+     let raw_point = point.to_point(map);
++    if let Some(range) = map.buffer_snapshot().segmented_word(raw_point, Bias::Left) {
++        return map.clip_point(range.start.to_display_point(map), Bias::Left);
++    }
+     let classifier = map.buffer_snapshot().char_classifier_at(raw_point);
+ 
+     find_preceding_boundary_display_point(map, point, FindRange::MultiLine, &mut |left, right| {
+@@ -438,6 +444,9 @@
+     skip_punctuation: bool,
+ ) -> DisplayPoint {
+     let raw_point = point.to_point(map);
++    if let Some(range) = map.buffer_snapshot().segmented_word(raw_point, Bias::Right) {
++        return map.clip_point(range.end.to_display_point(map), Bias::Right);
++    }
+     let classifier = map.buffer_snapshot().char_classifier_at(raw_point);
+     let mut is_first_iteration = true;
+     find_boundary(map, point, FindRange::MultiLine, &mut |left, right| {
+@@ -461,6 +470,9 @@
+ /// uppercase letter, lowercase letter, '_' character, language-specific word character (like '-' in CSS) or newline.
+ pub fn next_word_end_or_newline(map: &DisplaySnapshot, point: DisplayPoint) -> DisplayPoint {
+     let raw_point = point.to_point(map);
++    if let Some(range) = map.buffer_snapshot().segmented_word(raw_point, Bias::Right) {
++        return map.clip_point(range.end.to_display_point(map), Bias::Right);
++    }
+     let classifier = map.buffer_snapshot().char_classifier_at(raw_point);
+ 
+     let mut on_starting_row = true;

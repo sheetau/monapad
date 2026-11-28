@@ -1,35 +1,13 @@
-## Privacy Policy
+# Privacy
 
-_[Monapad](https://github.com/sheetau/monapad)_ is a free, open-source text editor developed by _[Sheeta](https://github.com/sheetau)_.  
-Your privacy is fully respected — Monapad does not collect, track, or transmit any personal data.
+Monapad stores Notes, settings, the session database and recovery copies on your device. In the native Windows version the default data directory is `%APPDATA%\monapad\native`. Session records can contain unsaved document text, file paths and the last saved text of edited files. Opening a file in another Monapad process for the same profile forwards its path over the local loopback interface.
 
-### Information Collection
+## Sharing a note
 
-Monapad does **not** collect or store any user information.
+Choosing **Share to other devices** starts a temporary HTTP listener on a local network address. Anyone who can reach that address and has the link or QR code can read the selected text. The response contains a snapshot taken when you start sharing. Closing the sharing view revokes the link. An unused link expires after five minutes, with a two-minute lifetime after the first read.
 
-- No IP tracking
-- No analytics or telemetry
-- No file access logging
-- No internet communication initiated by the app
+## Settings and contact
 
-Everything runs locally on your device.
+The installed Windows app checks the project's GitHub Releases for updates. It requests release metadata and downloads an available installer over HTTPS. The update check sends the app version in its user agent. You can disable automatic checks with `"auto_update": false` in settings. Portable builds check when you choose **Check for Updates**.
 
-### Local Storage
-
-Monapad may use your device's local storage (such as localStorage or IndexedDB) to save settings or session data.  
-This information is stored only on your device and is never sent or shared externally.
-
-### Security
-
-Since no data is collected, no personal information is stored or at risk.  
-The full source code is available for public review in the Monapad repository.
-
-### Changes to This Privacy Policy
-
-We may update our Privacy Policy from time to time. Thus, you are advised to review this page periodically for any changes. We will notify you of any changes by posting the new Privacy Policy on this page. These changes are effective immediately, after they are posted on this page.
-
-### Contact Us
-
-If you have any questions or suggestions about our Privacy Policy, do not hesitate to contact us.  
-Contact Information:  
-Email: sheeta.contact@gmail.com
+The default settings turn off metrics and diagnostic telemetry. Themes and Japanese word segmentation use local resources. You can inspect the full source code in the repository.

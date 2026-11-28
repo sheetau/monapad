@@ -1,0 +1,26 @@
+#include <winver.h>
+#define STRING_VALUE_(v) #v
+#define STRING_VALUE(v) STRING_VALUE_(v)
+1 ICON "monapad.ico"
+
+1 VERSIONINFO
+FILEVERSION MONAPAD_NUMERIC
+PRODUCTVERSION MONAPAD_NUMERIC
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "ProductName", "Monapad"
+            VALUE "FileDescription", "Monapad text editor"
+            VALUE "FileVersion", STRING_VALUE(MONAPAD_VERSION)
+            VALUE "ProductVersion", STRING_VALUE(MONAPAD_VERSION)
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

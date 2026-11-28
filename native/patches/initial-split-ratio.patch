@@ -1,0 +1,21 @@
+--- a/crates/workspace/src/workspace.rs
++++ b/crates/workspace/src/workspace.rs
+@@ -6503,6 +6503,18 @@
+             .split(&pane_to_split, &new_pane, split_direction);
+         cx.notify();
+         new_pane
++    }
++
++    /// Restore the physical proportions of a migrated two-pane layout.
++    pub fn set_initial_split_ratio(&mut self, ratio: f32, window: &mut Window, cx: &mut Context<Self>) {
++        if let Member::Axis(axis) = &self.center.root
++            && axis.members.len() == 2 && ratio.is_finite()
++        {
++            let first = ratio.clamp(0.0, 1.0) * 2.0;
++            *axis.flexes.lock() = vec![first, 2.0 - first];
++            self.serialize_workspace(window, cx);
++            cx.notify();
++        }
+     }
+ 
+     pub fn split_and_move(

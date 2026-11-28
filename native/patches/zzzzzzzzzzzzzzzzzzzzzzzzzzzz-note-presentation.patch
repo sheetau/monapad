@@ -1,0 +1,334 @@
+--- a/crates/workspace/src/workspace.rs
++++ b/crates/workspace/src/workspace.rs
+@@ -201,7 +201,17 @@
+ }
+ 
+ /// Supplies a display title for files with an opaque storage name.
+-pub struct DocumentTitle(pub fn(&Project, &ProjectPath, &App) -> Option<String>);
++pub struct DocumentTitle {
++    pub title: fn(&Project, &ProjectPath, &App) -> Option<String>,
++    pub icon: ui::IconName,
++    pub filename: fn(&str) -> String,
++}
++
++impl DocumentTitle {
++    pub fn for_path(project: &Project, path: &ProjectPath, cx: &App) -> Option<String> {
++        (cx.try_global::<Self>()?.title)(project, path, cx)
++    }
++}
+ impl gpui::Global for DocumentTitle {}
+ 
+ #[derive(Default)]
+@@ -4178,9 +4188,10 @@
+                 }
+ 
+                 if remaining_dirty_items.len() > 1 {
+-                    let answer = workspace.update_in(cx, |_, window, cx| {
++                    let answer = workspace.update_in(cx, |workspace, window, cx| {
+                         cx.emit(Event::Activate);
+                         let detail = Pane::file_names_for_prompt(
++                            workspace.project().read(cx),
+                             &mut remaining_dirty_items.iter().map(|(_, handle)| handle),
+                             cx,
+                         );
+@@ -7184,8 +7195,7 @@
+                 } else {
+                     None
+                 };
+-                if let Some(title) = cx.try_global::<DocumentTitle>()
+-                    .and_then(|provider| (provider.0)(project, project_path, cx))
++                if let Some(title) = DocumentTitle::for_path(project, project_path, cx)
+                 {
+                     (Some(title.clone()), file_path, relative_path, Some(title))
+                 } else {
+--- a/crates/workspace/src/pane.rs
++++ b/crates/workspace/src/pane.rs
+@@ -51,7 +51,7 @@
+     Tooltip, prelude::*, right_click_menu,
+ };
+ use util::{
+-    ResultExt, debug_panic, markdown::MarkdownInlineCode, maybe, paths::PathStyle,
++    ResultExt, debug_panic, markdown::MarkdownInlineCode, maybe,
+     serde::default_true, truncate_and_remove_front,
+ };
+ 
+@@ -1983,21 +1983,25 @@
+     }
+ 
+     pub(super) fn file_names_for_prompt(
++        project: &Project,
+         items: &mut dyn Iterator<Item = &Box<dyn ItemHandle>>,
+         cx: &App,
+     ) -> String {
+-        let mut file_names = BTreeSet::default();
++        let mut seen = BTreeSet::default();
++        let mut file_names = Vec::new();
+         for item in items {
+-            item.for_each_project_item(cx, &mut |_, project_item| {
+-                if !project_item.is_dirty() {
++            item.for_each_project_item(cx, &mut |id, project_item| {
++                if !project_item.is_dirty() || !seen.insert(id) {
+                     return;
+                 }
+                 let filename = project_item
+                     .project_path(cx)
+-                    .and_then(|path| path.path.file_name().map(ToOwned::to_owned));
+-                file_names.insert(filename.unwrap_or_else(|| ui::localized("file.untitled", "Untitled").to_string()));
++                    .and_then(|path| crate::DocumentTitle::for_path(project, &path, cx)
++                        .or_else(|| path.path.file_name().map(ToOwned::to_owned)));
++                file_names.push(filename.unwrap_or_else(|| ui::localized("file.untitled", "Untitled").to_string()));
+             });
+         }
++        file_names.sort();
+         if file_names.len() > 6 {
+             format!("{}\n{}", file_names.iter().take(5).join("\n"), ui::format_message(ui::localized("file.omitted", "Additional files: {count}"), &[("count", &(file_names.len() - 5))]))
+         } else {
+@@ -2061,7 +2065,7 @@
+ 
+             if save_intent == SaveIntent::Close && dirty_items.len() > 1 {
+                 let answer = pane.update_in(cx, |_, window, cx| {
+-                    let detail = Self::file_names_for_prompt(&mut dirty_items.iter(), cx);
++                    let detail = Self::file_names_for_prompt(project.read(cx), &mut dirty_items.iter(), cx);
+                     window.prompt(
+                         PromptLevel::Warning,
+                         ui::localized("file.saveMany", "Do you want to save changes to the following files?"),
+@@ -2110,6 +2114,7 @@
+                         Err(err) => {
+                             let answer = pane.update_in(cx, |_, window, cx| {
+                                 let detail = Self::file_names_for_prompt(
++                                    project.read(cx),
+                                     &mut [&item_to_close].into_iter(),
+                                     cx,
+                                 );
+@@ -2474,7 +2479,12 @@
+                     let answer_task = pane.update_in(cx, |pane, window, cx| {
+                         if pane.save_modals_spawned.insert(item_id) {
+                             pane.activate_item(item_ix, true, true, window, cx);
+-                            let prompt = dirty_message_for(item.project_path(cx), path_style);
++                            let path = item.project_path(cx);
++                            let name = path.as_ref().map(|path| {
++                                crate::DocumentTitle::for_path(project.read(cx), path, cx)
++                                    .unwrap_or_else(|| path.path.display(path_style).into_owned())
++                            });
++                            let prompt = dirty_message_for(name);
+                             Some(window.prompt(
+                                 PromptLevel::Warning,
+                                 &prompt,
+@@ -5200,12 +5210,8 @@
+     }
+ }
+ 
+-fn dirty_message_for(buffer_path: Option<ProjectPath>, path_style: PathStyle) -> String {
+-    let path = buffer_path.as_ref().and_then(|p| {
+-        let path = p.path.display(path_style);
+-        if path.is_empty() { None } else { Some(path) }
+-    });
+-    match path {
++fn dirty_message_for(name: Option<String>) -> String {
++    match name.filter(|name| !name.is_empty()) {
+         Some(path) => {
+             let path = truncate_and_remove_front(&path, 80);
+             ui::format_message(ui::localized("file.saveChanges", "Save changes to {name}?"), &[("name", &MarkdownInlineCode(path.as_str()))])
+@@ -9769,11 +9775,11 @@
+             path: util::rel_path::rel_path("dir/__init__.py").into(),
+         };
+         assert_eq!(
+-            dirty_message_for(Some(project_path), PathStyle::Unix),
+-            "`dir/__init__.py` contains unsaved edits. Do you want to save it?"
++            dirty_message_for(Some(project_path.path.display(util::paths::PathStyle::Unix).into_owned())),
++            "Save changes to `dir/__init__.py`?"
+         );
+         assert_eq!(
+-            dirty_message_for(None, PathStyle::Unix),
++            dirty_message_for(None),
+             "This buffer contains unsaved edits. Do you want to save it?"
+         );
+     }
+--- a/crates/project_panel/src/project_panel.rs
++++ b/crates/project_panel/src/project_panel.rs
+@@ -2737,7 +2737,8 @@
+                 return None;
+             }
+ 
+-            let file_name = entry.path.file_name()?.to_string();
++            let file_name = workspace::DocumentTitle::for_path(project, &project_path, cx)
++                .or_else(|| entry.path.file_name().map(str::to_owned))?;
+ 
+             let answer = if !action.skip_prompt {
+                 let prompt = format!("Discard changes to {}?", MarkdownInlineCode(&file_name));
+@@ -2971,7 +2972,8 @@
+                     Some((
+                         selection.entry_id,
+                         selection.worktree_id,
+-                        project_path.path.file_name()?.to_string(),
++                        workspace::DocumentTitle::for_path(project, &project_path, cx)
++                            .or_else(|| project_path.path.file_name().map(str::to_owned))?,
+                     ))
+                 })
+                 .collect::<Vec<_>>();
+--- a/crates/project_panel/src/undo.rs
++++ b/crates/project_panel/src/undo.rs
+@@ -446,8 +446,8 @@
+     path_style: PathStyle,
+     cx: &App,
+ ) -> String {
+-    project
+-        .short_full_path_for_project_path(project_path, cx)
++    workspace::DocumentTitle::for_path(project, project_path, cx)
++        .or_else(|| project.short_full_path_for_project_path(project_path, cx))
+         .unwrap_or_else(|| project_path.path.display(path_style).to_string())
+ }
+ 
+--- a/crates/editor/src/items.rs
++++ b/crates/editor/src/items.rs
+@@ -730,6 +730,9 @@
+     }
+ 
+     fn tab_content_text(&self, detail: usize, cx: &App) -> SharedString {
++        if let Some(title) = self.document_title(cx) {
++            return title.into();
++        }
+         if let Some(path) = path_for_buffer(&self.buffer, detail, true, cx) {
+             path.to_string().into()
+         } else {
+@@ -739,6 +742,14 @@
+     }
+ 
+     fn suggested_filename(&self, cx: &App) -> SharedString {
++        if let Some(title) = self.document_title(cx) {
++            let name = (cx.global::<workspace::DocumentTitle>().filename)(&title);
++            return if name.to_ascii_lowercase().ends_with(".txt") {
++                name.into()
++            } else {
++                format!("{name}.txt").into()
++            };
++        }
+         let multi_buffer = self.buffer.read(cx);
+         let title = multi_buffer.title(cx);
+         if let Some(buffer) = multi_buffer.as_singleton() {
+@@ -758,6 +769,9 @@
+     }
+ 
+     fn tab_icon(&self, _: &Window, cx: &App) -> Option<Icon> {
++        if ItemSettings::get_global(cx).file_icons && self.document_title(cx).is_some() {
++            return Some(Icon::new(cx.global::<workspace::DocumentTitle>().icon));
++        }
+         ItemSettings::get_global(cx)
+             .file_icons
+             .then(|| {
+@@ -1108,16 +1122,13 @@
+ 
+     fn breadcrumb_prefix(
+         &self,
+-        _window: &mut Window,
++        window: &mut Window,
+         cx: &mut Context<Self>,
+     ) -> Option<gpui::AnyElement> {
+-        (!TabBarSettings::get_global(cx).show && ItemSettings::get_global(cx).file_icons)
+-            .then(|| {
+-                path_for_buffer(&self.buffer, 0, true, cx)
+-                    .and_then(|path| FileIcons::get_icon(Path::new(&*path), cx))
+-            })
+-            .flatten()
+-            .map(|icon_path| Icon::from_path(icon_path).into_any_element())
++        if TabBarSettings::get_global(cx).show {
++            return None;
++        }
++        self.tab_icon(window, cx).map(|icon| icon.into_any_element())
+     }
+ 
+     fn added_to_workspace(
+--- a/crates/editor/src/editor.rs
++++ b/crates/editor/src/editor.rs
+@@ -3162,7 +3162,8 @@
+     }
+ 
+     pub fn title<'a>(&self, cx: &'a App) -> Cow<'a, str> {
+-        self.buffer().read(cx).title(cx)
++        self.document_title(cx).map(Cow::Owned)
++            .unwrap_or_else(|| self.buffer().read(cx).title(cx))
+     }
+ 
+     pub fn snapshot(&self, window: &Window, cx: &mut App) -> EditorSnapshot {
+@@ -11764,11 +11765,17 @@
+         }
+     }
+ 
++    fn document_title(&self, cx: &App) -> Option<String> {
++        let buffer = self.buffer().read(cx).as_singleton()?;
++        let path = buffer.read(cx).project_path(cx)?;
++        workspace::DocumentTitle::for_path(self.project()?.read(cx), &path, cx)
++    }
++
+     fn breadcrumbs_inner(&self, cx: &App) -> Option<Vec<HighlightedText>> {
+         let multi_buffer = self.buffer().read(cx);
+         // In a multi-buffer layout, we don't want to include the filename in the breadcrumbs
+         let mut breadcrumbs = if let Some(buffer) = multi_buffer.as_singleton() {
+-            let text = self.breadcrumb_header.clone().unwrap_or_else(|| {
++            let text = self.breadcrumb_header.clone().or_else(|| self.document_title(cx)).unwrap_or_else(|| {
+                 buffer
+                     .read(cx)
+                     .snapshot()
+--- a/crates/editor/src/element/header.rs
++++ b/crates/editor/src/element/header.rs
+@@ -690,7 +690,7 @@
+             worktree_id: file.worktree_id(cx),
+             path: file.path().clone(),
+         };
+-        (titles.0)(project, &path, cx)
++        Some(((titles.title)(project, &path, cx)?, titles.icon))
+     });
+     let (parent_path, filename) = match (&relative_path, path_style) {
+         (Some(path), Some(path_style)) => {
+@@ -853,8 +853,9 @@
+                                     .map(SharedString::from)
+                                     .unwrap_or_else(|| MultiBuffer::DEFAULT_TITLE.into());
+ 
++                                let note_icon = document_title.as_ref().map(|(_, icon)| *icon);
+                                 let display_name = document_title
+-                                    .map(SharedString::from)
++                                    .map(|(title, _)| SharedString::from(title))
+                                     .unwrap_or_else(|| filename.clone());
+                                 let full_path = match parent_path.as_deref() {
+                                     Some(parent) if !parent.is_empty() => {
+@@ -866,14 +867,12 @@
+                                 path_header
+                                     .child(
+                                         ButtonLike::new("filename-button")
+-                                            .when(ItemSettings::get_global(cx).file_icons, |this| {
+-                                                let path = std::path::Path::new(filename.as_str());
+-                                                let icon = FileIcons::get_icon(path, cx)
+-                                                    .unwrap_or_default();
+-
+-                                                this.child(
+-                                                    Icon::from_path(icon).color(Color::Muted),
+-                                                )
++                                            .when(ItemSettings::get_global(cx).file_icons && file.is_some(), |this| {
++                                                let icon = note_icon.map(Icon::new).or_else(|| {
++                                                    FileIcons::get_icon(Path::new(filename.as_str()), cx)
++                                                        .map(Icon::from_path)
++                                                });
++                                                this.when_some(icon, |this, icon| this.child(icon.color(Color::Muted)))
+                                             })
+                                             .child(
+                                                 Label::new(display_name)
+--- a/crates/git_ui_core/src/file_diff_view.rs
++++ b/crates/git_ui_core/src/file_diff_view.rs
+@@ -273,6 +273,17 @@
+ 
+     fn tab_content_text(&self, _detail: usize, cx: &App) -> SharedString {
+         let title_text = |buffer: &Entity<Buffer>| {
++            let editor = self.editor.read(cx).rhs_editor().read(cx);
++            if let Some(project) = editor.project()
++                && let Some(file) = buffer.read(cx).file()
++                && let Some(title) = workspace::DocumentTitle::for_path(
++                    project.read(cx),
++                    &ProjectPath { worktree_id: file.worktree_id(cx), path: file.path().clone() },
++                    cx,
++                )
++            {
++                return title;
++            }
+             buffer
+                 .read(cx)
+                 .file()

@@ -1,0 +1,20 @@
+--- a/crates/project_panel/src/project_panel.rs
++++ b/crates/project_panel/src/project_panel.rs
+@@ -145,6 +145,7 @@
+ /// with their parent and may return Equal to delegate ties to the configured Zed sort.
+ #[derive(Clone)]
+ pub struct EntryCustomization {
++    pub sidebar_label: fn() -> &'static str,
+     pub display_name: fn(&Path, &Entry, &App) -> Option<String>,
+     pub label_size: LabelSize,
+     pub order: Arc<dyn Fn(&worktree::Snapshot) -> Option<EntryComparator> + Send + Sync>,
+@@ -8397,7 +8398,8 @@
+     }
+ 
+     fn icon_tooltip(&self, _window: &Window, _cx: &App) -> Option<&'static str> {
+-        Some(if _cx.has_global::<EntryCustomization>() { "Sidebar" } else { "Project Panel" })
++        Some(_cx.try_global::<EntryCustomization>()
++            .map_or("Project Panel", |custom| (custom.sidebar_label)()))
+     }
+ 
+     fn toggle_action(&self) -> Box<dyn Action> {

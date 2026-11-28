@@ -1,0 +1,58 @@
+--- a/crates/grammars/src/markdown/highlights.scm
++++ b/crates/grammars/src/markdown/highlights.scm
+@@ -8,10 +8,10 @@
+   (atx_heading)
+   (setext_heading)
+   (thematic_break)
+-] @title.markup
++] @title.markup.markdown
+ 
+ (setext_heading
+-  (paragraph) @title.markup)
++  (paragraph) @title.markup.markdown)
+ 
+ [
+   (list_marker_plus)
+@@ -19,7 +19,7 @@
+   (list_marker_star)
+   (list_marker_dot)
+   (list_marker_parenthesis)
+-] @punctuation.list_marker.markup
++] @punctuation.list_marker.markup.markdown
+ 
+ [
+   (block_quote_marker)
+@@ -41,8 +41,12 @@
+ [
+   (fenced_code_block_delimiter)
+   (info_string)
+-] @punctuation.embedded.markup
++] @punctuation.embedded.markup.markdown
+ 
+ (link_reference_definition) @link_text.markup
+ 
+ (link_destination) @link_uri.markup
++
++(block_quote_marker) @comment.quote.markup
++(block_quote (paragraph) @comment.quote.markup)
++(code_fence_content) @string.fenced.markup
+--- a/crates/grammars/src/markdown/injections.scm
++++ b/crates/grammars/src/markdown/injections.scm
+@@ -10,7 +10,7 @@
+   (#set! injection.language "markdown-inline"))
+ 
+ ((html_block) @injection.content
+-  (#set! injection.language "html"))
++  (#set! injection.language "Markdown HTML"))
+ 
+ ((minus_metadata) @injection.content
+   (#set! injection.language "yaml"))
+--- a/crates/grammars/src/markdown-inline/injections.scm
++++ b/crates/grammars/src/markdown-inline/injections.scm
+@@ -1,5 +1,5 @@
+ ((html_tag) @injection.content
+-  (#set! injection.language "html")
++  (#set! injection.language "Markdown HTML")
+   (#set! injection.combined))
+ 
+ ((latex_block) @injection.content

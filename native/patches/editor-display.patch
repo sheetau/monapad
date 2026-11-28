@@ -1,0 +1,49 @@
+--- a/crates/editor/src/editor.rs
++++ b/crates/editor/src/editor.rs
+@@ -540,6 +540,15 @@
+     /// Soft wrap line at the preferred line length or the editor width (whichever is smaller).
+     Bounded(u32),
+ }
++
++/// Optional display preferences supplied by an embedding application.
++#[derive(Default)]
++pub struct EditorDisplayOptions {
++    pub hide_syntax_colors: bool,
++    pub show_tab_paths: bool,
++}
++
++impl gpui::Global for EditorDisplayOptions {}
+ 
+ #[derive(Clone)]
+ pub struct EditorStyle {
+@@ -11658,7 +11667,11 @@
+             local_player: cx.theme().players().local(),
+             text: text_style,
+             scrollbar_width: EditorElement::SCROLLBAR_WIDTH,
+-            syntax: cx.theme().syntax().clone(),
++            syntax: if cx.try_global::<EditorDisplayOptions>().is_some_and(|options| options.hide_syntax_colors) {
++                EditorStyle::default().syntax
++            } else {
++                cx.theme().syntax().clone()
++            },
+             status: cx.theme().status().clone(),
+             inlay_hints_style: make_inlay_hints_style(cx),
+             edit_prediction_styles: make_suggestion_styles(cx),
+--- a/crates/editor/src/items.rs
++++ b/crates/editor/src/items.rs
+@@ -796,7 +796,14 @@
+         };
+ 
+         let description = params.detail.and_then(|detail| {
+-            let description = self.tab_description(detail, cx)?;
++            let directory = cx.try_global::<crate::EditorDisplayOptions>()
++                .filter(|options| options.show_tab_paths)
++                .and_then(|_| {
++                    let buffer = self.buffer.read(cx).as_singleton()?;
++                    let path = buffer.read(cx).file()?.as_local()?.abs_path(cx);
++                    Some(SharedString::from(path.parent()?.to_string_lossy().into_owned()))
++                });
++            let description = directory.or_else(|| self.tab_description(detail, cx))?;
+             Some(util::truncate_and_trailoff(
+                 &description,
+                 params.max_title_len.unwrap_or(MAX_TAB_TITLE_LEN),

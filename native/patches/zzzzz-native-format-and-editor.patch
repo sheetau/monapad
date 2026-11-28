@@ -1,0 +1,92 @@
+--- a/crates/project/src/lsp_store.rs
++++ b/crates/project/src/lsp_store.rs
+@@ -1864,6 +1864,46 @@
+         let mut format_error = None;
+         for formatter in formatters {
+             let is_auto = formatter == &Formatter::Auto;
++            if is_auto || formatter == &Formatter::Prettier {
++                let native = buffer.handle.read_with(cx, |buffer, cx| {
++                    let language = buffer.language()?.name();
++                    cx.try_global::<NativeDocumentFormatters>()?
++                        .0
++                        .get(&language)
++                        .copied()
++                });
++                if let Some(format) = native {
++                    let (snapshot, ranges) = buffer.handle.read_with(cx, |model, _| {
++                        let snapshot = model.snapshot();
++                        let ranges: Vec<_> = buffer.ranges.iter().flatten()
++                            .map(|range| range.start.to_offset(&snapshot)..range.end.to_offset(&snapshot))
++                            .collect();
++                        (snapshot, ranges)
++                    });
++                    let version = snapshot.version().clone();
++                    let result = cx.background_spawn(async move {
++                        format(&snapshot.text(), &ranges)
++                    }).await?;
++                    if let Some(text) = result {
++                        let diff = buffer.handle.read_with(cx, |model, cx| {
++                            (model.version() == version).then(|| model.diff(text, cx))
++                        });
++                        if let Some(diff) = diff {
++                            let mut diff = diff.await;
++                            extend_formatting_transaction(
++                                buffer, formatting_transaction_id, cx, |model, cx| {
++                                    if model.version() == version {
++                                        // The snapshot normalizes line endings for editing.
++                                        diff.line_ending = model.line_ending();
++                                        model.apply_diff(diff, cx);
++                                    }
++                                },
++                            )?;
++                        }
++                    }
++                    continue;
++                }
++            }
+             let formatter = if is_auto {
+                 if settings.prettier.allowed {
+                     zlog::trace!(logger => "Formatter set to auto: defaulting to prettier");
+@@ -4610,6 +4650,11 @@
+         matches!(self, LspStoreMode::Local(_))
+     }
+ }
++
++/// In-process document formatters supplied by an embedding application.
++pub type NativeFormat = fn(&str, &[std::ops::Range<usize>]) -> anyhow::Result<Option<String>>;
++pub struct NativeDocumentFormatters(pub HashMap<language::LanguageName, NativeFormat>);
++impl gpui::Global for NativeDocumentFormatters {}
+ 
+ pub struct LspStore {
+     mode: LspStoreMode,
+--- a/crates/editor/src/element.rs
++++ b/crates/editor/src/element.rs
+@@ -703,10 +703,12 @@
+         register_action(editor, window, Editor::edit_bookmark);
+         register_action(editor, window, Editor::go_to_next_bookmark);
+         register_action(editor, window, Editor::go_to_previous_bookmark);
+-        register_action(editor, window, Editor::toggle_breakpoint);
+-        register_action(editor, window, Editor::edit_log_breakpoint);
+-        register_action(editor, window, Editor::enable_breakpoint);
+-        register_action(editor, window, Editor::disable_breakpoint);
++        if !cx.has_global::<crate::EditorDisplayOptions>() {
++            register_action(editor, window, Editor::toggle_breakpoint);
++            register_action(editor, window, Editor::edit_log_breakpoint);
++            register_action(editor, window, Editor::enable_breakpoint);
++            register_action(editor, window, Editor::disable_breakpoint);
++        }
+         register_action(editor, window, Editor::toggle_read_only);
+         register_action(editor, window, Editor::reload_file);
+ 
+--- a/crates/gpui_windows/src/window.rs
++++ b/crates/gpui_windows/src/window.rs
+@@ -794,7 +794,8 @@
+                     config.pButtons = buttons.as_ptr();
+ 
+                     config.pfCallback = Some(crate::dialog::task_dialog_callback);
+-                    config.lpCallbackData = button_id_map.contains(&IDCANCEL.0) as isize;
++                    // A title-bar close or Escape cancels even informational prompts.
++                    config.lpCallbackData = 1;
+                     let mut res = std::mem::zeroed();
+                     TaskDialogIndirect(&config, Some(&mut res), None, None)
+                         .context("unable to create task dialog")?;

@@ -1,0 +1,23 @@
+--- a/crates/gpui/src/app.rs
++++ b/crates/gpui/src/app.rs
+@@ -997,6 +997,10 @@
+     bounds: WindowBounds,
+     display_id: Option<DisplayId>,
+ }
++
++/// Optional host limit, checked before any platform window or renderer is allocated.
++pub struct WindowLimit(pub usize);
++impl Global for WindowLimit {}
+ 
+ impl App {
+     pub(crate) fn new_app(
+@@ -1648,6 +1652,9 @@
+         build_root_view: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+     ) -> anyhow::Result<WindowHandle<V>> {
+         self.update(|cx| {
++            if let Some(limit) = cx.try_global::<WindowLimit>() {
++                anyhow::ensure!(cx.windows.len() < limit.0, "The window limit ({}) has been reached", limit.0);
++            }
+             let id = cx.windows.insert(None);
+             let handle = WindowHandle::new(id);
+             match Window::new(handle.into(), options, cx) {

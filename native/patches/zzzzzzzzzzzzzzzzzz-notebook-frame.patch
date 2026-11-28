@@ -1,0 +1,303 @@
+--- a/crates/workspace/src/workspace.rs
++++ b/crates/workspace/src/workspace.rs
+@@ -1659,6 +1659,7 @@
+     pub gap: Pixels,
+     pub radius: Pixels,
+     pub inset: Pixels,
++    pub toggle_sidebar: fn() -> Box<dyn gpui::Action>,
+     pub zoom_titlebar: fn(Entity<Pane>, &App) -> AnyElement,
+     pub corner_overlay: fn(Pixels) -> AnyElement,
+     pub tab_strip_handles_drag: fn(&Window, &App) -> bool,
+@@ -9125,6 +9126,7 @@
+         // window. We only make it focusable in that case so it never adds a
+         // hitbox or intercepts mouse focus for other users.
+         let (dock_element_id, dock_label) = match position {
++            DockPosition::Left if cx.has_global::<EditorFrame>() => ("left-dock", ui::localized("shell.sidebar", "Side Bar")),
+             DockPosition::Left => ("left-dock", "Left dock"),
+             DockPosition::Right => ("right-dock", "Right dock"),
+             DockPosition::Bottom => ("bottom-dock", "Bottom dock"),
+--- a/crates/workspace/src/dock.rs
++++ b/crates/workspace/src/dock.rs
+@@ -1447,7 +1447,10 @@
+                 let workspace_for_menu = workspace.clone();
+ 
+                 let is_active_button = Some(i) == active_index && is_open;
+-                let (action, tooltip) = if is_active_button {
++                let sidebar = cx.try_global::<crate::EditorFrame>().filter(|_| dock.position == DockPosition::Left);
++                let (action, tooltip): (Box<dyn Action>, SharedString) = if let Some(frame) = sidebar {
++                    ((frame.toggle_sidebar)(), ui::localized("shell.sidebar", "Side Bar").into())
++                } else if is_active_button {
+                     let action = dock.toggle_action();
+ 
+                     let tooltip: SharedString =
+@@ -1480,7 +1483,11 @@
+                                         let is_current = position == dock_position;
+                                         let panel = panel.clone();
+                                         menu = menu.toggleable_entry(
+-                                            format!("Dock {}", position.label()),
++                                            match position {
++                                                DockPosition::Left => ui::localized("view.positionLeft", "Dock Left"),
++                                                DockPosition::Right => ui::localized("view.positionRight", "Dock Right"),
++                                                DockPosition::Bottom => ui::localized("view.positionBottom", "Dock Bottom"),
++                                            },
+                                             is_current,
+                                             IconPosition::Start,
+                                             None,
+@@ -1501,7 +1508,7 @@
+                                     let dock_for_flex = dock_for_menu.clone();
+                                     let workspace_for_flex = workspace_for_menu.clone();
+                                     menu = menu.toggleable_entry(
+-                                        "Flex Width",
++                                        ui::localized("view.flexibleWidth", "Flex Width"),
+                                         currently_flexible,
+                                         IconPosition::Start,
+                                         None,
+@@ -1524,7 +1531,7 @@
+                                     let dock_for_fixed = dock_for_menu.clone();
+                                     let workspace_for_fixed = workspace_for_menu.clone();
+                                     menu = menu.toggleable_entry(
+-                                        "Fixed Width",
++                                        ui::localized("view.fixedWidth", "Fixed Width"),
+                                         !currently_flexible,
+                                         IconPosition::Start,
+                                         None,
+@@ -1563,7 +1570,7 @@
+                                 .icon_size(IconSize::Small)
+                                 .toggle_state(is_active_button)
+                                 .tab_index(0isize)
+-                                .aria_label(icon_tooltip)
++                                .aria_label(tooltip.clone())
+                                 .on_click({
+                                     let action = action.boxed_clone();
+                                     move |_, window, cx| {
+--- a/crates/editor/src/element.rs
++++ b/crates/editor/src/element.rs
+@@ -8601,7 +8601,17 @@
+                         )
+                         .unwrap_or_default();
+ 
+-                    let right_margin = minimap_width + vertical_scrollbar_width;
++                    let rail_width = minimap_width + vertical_scrollbar_width;
++                    let zoomed = self.editor.read(cx).uses_zoom_column(cx);
++                    let column = zoomed.then(|| {
++                        let available = (bounds.size.width - rail_width).max(px(0.));
++                        let width = available.min(px(700.));
++                        Bounds::new(bounds.origin + point((available - width) / 2., px(0.)),
++                            size(width, bounds.size.height))
++                    });
++                    let document_bounds = column.unwrap_or(bounds);
++                    let text_width = (document_bounds.size.width - gutter_dimensions.width).max(px(0.));
++                    let right_margin = if zoomed { px(0.) } else { rail_width };
+ 
+                     let extended_right = 2 * em_width + right_margin;
+                     let editor_width = text_width - gutter_dimensions.margin - extended_right;
+@@ -8614,7 +8624,7 @@
+                     let top_padding = self.editor.read(cx).document_top_padding(cx);
+                     let document_height = (bounds.size.height - top_padding).max(line_height);
+                     snapshot = self.editor.update(cx, |editor, cx| {
+-                        editor.last_bounds = Some(bounds);
++                        editor.last_bounds = Some(document_bounds);
+                         editor.gutter_dimensions = gutter_dimensions;
+                         editor.set_visible_line_count(
+                             (document_height / line_height) as f64,
+@@ -8645,7 +8655,7 @@
+ 
+                     let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+                     let gutter_hitbox = window.insert_hitbox(
+-                        gutter_bounds(bounds, gutter_dimensions),
++                        gutter_bounds(document_bounds, gutter_dimensions),
+                         HitboxBehavior::Normal,
+                     );
+                     let text_hitbox = window.insert_hitbox(
+@@ -9643,13 +9653,17 @@
+ 
+                     // Scroll controls track the viewport, including its leading blank space.
+                     let viewport_scroll = point(scroll_position.x, viewport_scroll_y);
++                    let rail_layout = ScrollbarLayoutInformation {
++                        editor_bounds: Bounds::from_corners(gutter_bounds(bounds, gutter_dimensions).top_right(), bounds.bottom_right()),
++                        ..effective_scrollbar_layout_information
++                    };
+                     let scrollbars_layout = self.layout_scrollbars(
+                         &snapshot,
+-                        &effective_scrollbar_layout_information,
++                        &rail_layout,
+                         content_offset,
+                         viewport_scroll,
+                         non_visible_cursors,
+-                        right_margin,
++                        rail_width,
+                         effective_editor_width,
+                         window,
+                         cx,
+@@ -9874,7 +9888,7 @@
+                             &snapshot,
+                             minimap_width,
+                             viewport_scroll,
+-                            &effective_scrollbar_layout_information,
++                            &rail_layout,
+                             scrollbars_layout.as_ref(),
+                             window,
+                             cx,
+@@ -9981,7 +9995,7 @@
+                     );
+ 
+                     let position_map = Rc::new(PositionMap {
+-                        size: bounds.size,
++                        size: document_bounds.size,
+                         visible_row_range,
+                         scroll_position,
+                         scroll_pixel_position,
+@@ -10015,6 +10029,8 @@
+                     });
+ 
+                     EditorLayout {
++                        column,
++                        rail_width,
+                         mode,
+                         position_map,
+                         visible_display_row_range: start_row..end_row,
+@@ -10086,7 +10102,7 @@
+             window.set_key_context(key_context);
+             window.handle_input(
+                 &focus_handle,
+-                ElementInputHandler::new(bounds, self.editor.clone()),
++                ElementInputHandler::new(layout.column.unwrap_or(bounds), self.editor.clone()),
+                 cx,
+             );
+             self.register_actions(window, cx);
+@@ -10126,43 +10142,58 @@
+                             },
+                         });
+ 
+-                    window.with_content_mask(below_sticky_headers_mask, |window| {
+-                        self.paint_background(layout, window, cx);
+-
+-                        self.paint_indent_guides(layout, window, cx);
+-
+-                        if layout.gutter_hitbox.size.width > Pixels::ZERO {
+-                            self.paint_blamed_display_rows(layout, window, cx);
+-                            self.paint_line_numbers(layout, window, cx);
++                    if layout.column.is_some() {
++                        window.paint_quad(fill(bounds, self.style.background));
++                    }
++                    window.with_content_mask(layout.column.map(|bounds| ContentMask { bounds }), |window| {
++                        window.with_content_mask(below_sticky_headers_mask, |window| {
++                            self.paint_background(layout, window, cx);
++
++                            self.paint_indent_guides(layout, window, cx);
++
++                            if layout.gutter_hitbox.size.width > Pixels::ZERO {
++                                self.paint_blamed_display_rows(layout, window, cx);
++                                self.paint_line_numbers(layout, window, cx);
++                            }
++
++                            self.paint_text(layout, window, cx);
++
++                            if !layout.spacer_blocks.is_empty() {
++                                window.with_element_namespace("blocks", |window| {
++                                    self.paint_spacer_blocks(layout, window, cx);
++                                });
++                            }
++
++                            if layout.gutter_hitbox.size.width > Pixels::ZERO {
++                                self.paint_gutter_highlights(layout, window, cx);
++                                self.paint_gutter_indicators(layout, window, cx);
++                            }
++
++                            if !layout.blocks.is_empty() {
++                                window.with_element_namespace("blocks", |window| {
++                                    self.paint_non_spacer_blocks(layout, window, cx);
++                                });
++                            }
++                        });
++
++                        window.with_element_namespace("blocks", |window| {
++                            if let Some(mut sticky_header) = layout.sticky_buffer_header.take() {
++                                sticky_header.paint(window, cx)
++                            }
++                        });
++
++                        self.paint_sticky_headers(layout, window, cx);
++                    });
++                    if layout.column.is_some() {
++                        let color = cx.theme().colors().editor_background;
++                        let height = px(15.).min(bounds.size.height / 2.);
++                        for (y, angle) in [(bounds.top(), 180.), (bounds.bottom() - height, 0.)] {
++                            let edge = Bounds::new(point(bounds.left(), y), size((bounds.size.width - layout.rail_width).max(px(0.)), height));
++                            window.paint_quad(fill(edge, gpui::linear_gradient(angle,
++                                gpui::linear_color_stop(color, 0.),
++                                gpui::linear_color_stop(color.opacity(0.), 1.))));
+                         }
+-
+-                        self.paint_text(layout, window, cx);
+-
+-                        if !layout.spacer_blocks.is_empty() {
+-                            window.with_element_namespace("blocks", |window| {
+-                                self.paint_spacer_blocks(layout, window, cx);
+-                            });
+-                        }
+-
+-                        if layout.gutter_hitbox.size.width > Pixels::ZERO {
+-                            self.paint_gutter_highlights(layout, window, cx);
+-                            self.paint_gutter_indicators(layout, window, cx);
+-                        }
+-
+-                        if !layout.blocks.is_empty() {
+-                            window.with_element_namespace("blocks", |window| {
+-                                self.paint_non_spacer_blocks(layout, window, cx);
+-                            });
+-                        }
+-                    });
+-
+-                    window.with_element_namespace("blocks", |window| {
+-                        if let Some(mut sticky_header) = layout.sticky_buffer_header.take() {
+-                            sticky_header.paint(window, cx)
+-                        }
+-                    });
+-
+-                    self.paint_sticky_headers(layout, window, cx);
++                    }
+                     self.paint_minimap(layout, window, cx);
+                     self.paint_scrollbars(layout, window, cx);
+                     self.paint_edit_prediction_popover(layout, window, cx);
+@@ -10228,6 +10259,8 @@
+ }
+ 
+ pub struct EditorLayout {
++    column: Option<Bounds<Pixels>>,
++    rail_width: Pixels,
+     position_map: Rc<PositionMap>,
+     hitbox: Hitbox,
+     gutter_hitbox: Hitbox,
+--- a/crates/workspace/src/status_bar.rs
++++ b/crates/workspace/src/status_bar.rs
+@@ -319,7 +319,7 @@
+ /// Appends a "Hide Button" entry aligned with surrounding toggleable entries.
+ pub fn add_hide_button_entry(menu: ContextMenu, hide: HideStatusItem) -> ContextMenu {
+     menu.toggleable_entry(
+-        "Hide Button",
++        ui::localized("statusBar.hideButton", "Hide Button"),
+         false,
+         IconPosition::Start,
+         None,
+--- a/crates/editor/src/editor.rs
++++ b/crates/editor/src/editor.rs
+@@ -3231,7 +3231,18 @@
+         })
+     }
+ 
++    fn uses_zoom_column(&self, cx: &App) -> bool {
++        self.mode.is_full()
++            && cx.has_global::<workspace::EditorFrame>()
++            && self.workspace().is_some_and(|workspace| {
++                workspace.read(cx).active_pane().read(cx).is_zoomed()
++            })
++    }
++
+     fn document_top_padding(&self, cx: &App) -> Pixels {
++        if self.uses_zoom_column(cx) && self.document_buffer(cx).is_some() {
++            return px(50.);
++        }
+         if matches!(self.mode, EditorMode::Full { .. }) && self.document_buffer(cx).is_some() {
+             cx.try_global::<EditorDisplayOptions>().map_or(Pixels::ZERO, |options| options.document_top_padding)
+         } else {

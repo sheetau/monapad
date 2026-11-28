@@ -1,0 +1,114 @@
+--- a/crates/project_panel/src/project_panel.rs
++++ b/crates/project_panel/src/project_panel.rs
+@@ -6213,13 +6213,16 @@
+         let depth = details.depth;
+         let worktree_id = details.worktree_id;
+ 
+-        let bg_color = if is_marked {
++        let notebook = cx.has_global::<EntryCustomization>();
++        let bg_color = if notebook && (is_marked || is_active) {
++            item_colors.default.blend(item_colors.marked.opacity(0.6))
++        } else if is_marked {
+             item_colors.marked
+         } else {
+             item_colors.default
+         };
+ 
+-        let bg_hover_color = if is_marked {
++        let bg_hover_color = if is_marked && !notebook {
+             item_colors.marked
+         } else {
+             item_colors.hover
+@@ -6298,39 +6301,27 @@
+             (entry_id.to_proto() as usize).into()
+         };
+ 
+-        let tooltip_path = self
+-            .project
+-            .read(cx)
+-            .worktree_for_id(worktree_id, cx)
+-            .map(|worktree| {
+-                worktree
+-                    .read(cx)
+-                    .absolutize(&path)
+-                    .compact()
+-                    .to_string_lossy()
+-                    .into_owned()
+-            });
++        let tooltip = if notebook {
++            Some((note_name.clone().unwrap_or_else(|| file_name.clone()), 500))
++        } else {
++            self.project.read(cx).worktree_for_id(worktree_id, cx).and_then(|worktree| {
++                let delay = match settings.title_tooltip_delay {
++                    settings::ProjectPanelTitleTooltipDelay::Default => 1500,
++                    settings::ProjectPanelTitleTooltipDelay::Custom(delay_ms) => delay_ms.0,
++                    settings::ProjectPanelTitleTooltipDelay::Disabled => return None,
++                };
++                let path = worktree.read(cx).absolutize(&path).compact().to_string_lossy().into_owned();
++                Some((path, delay))
++            })
++        };
+ 
+         div()
+             .id(id.clone())
+             .relative()
+             .group(GROUP_NAME)
+-            .when_some(
+-                tooltip_path.and_then(|path| {
+-                    let delay = match settings.title_tooltip_delay {
+-                        settings::ProjectPanelTitleTooltipDelay::Default => 1500,
+-                        settings::ProjectPanelTitleTooltipDelay::Custom(delay_ms) => delay_ms.0,
+-                        settings::ProjectPanelTitleTooltipDelay::Disabled => {
+-                            return None;
+-                        }
+-                    };
+-                    Some((path, delay))
+-                }),
+-                |this, (path, delay)| {
+-                    this.tooltip_show_delay(Duration::from_millis(delay))
+-                        .tooltip(Tooltip::text(path))
+-                },
+-            )
++            .when_some(tooltip, |row, (text, delay)| {
++                row.tooltip_show_delay(Duration::from_millis(delay)).tooltip(Tooltip::text(text))
++            })
+             .cursor_pointer()
+             .rounded_none()
+             .bg(bg_color)
+@@ -7633,7 +7624,7 @@
+         let panel_settings = ProjectPanelSettings::get_global(cx);
+         let indent_size = panel_settings.indent_size;
+         let show_indent_guides = panel_settings.indent_guides.show == ShowIndentGuides::Always;
+-        let horizontal_scroll = panel_settings.scrollbar.horizontal_scroll;
++        let horizontal_scroll = !cx.has_global::<EntryCustomization>() && panel_settings.scrollbar.horizontal_scroll;
+         let show_sticky_entries = {
+             if panel_settings.sticky_scroll {
+                 let is_scrollable = self.scroll_handle.is_scrollable();
+--- a/crates/workspace/src/workspace.rs
++++ b/crates/workspace/src/workspace.rs
+@@ -199,6 +199,10 @@
+         }
+     }
+ }
++
++/// Supplies a display title for files with an opaque storage name.
++pub struct DocumentTitle(pub fn(&Project, &ProjectPath, &App) -> Option<String>);
++impl gpui::Global for DocumentTitle {}
+ 
+ #[derive(Default)]
+ struct WindowTitleContext {
+@@ -7119,7 +7123,13 @@
+                 } else {
+                     None
+                 };
+-                (file_name, file_path, relative_path, file_stem)
++                if let Some(title) = cx.try_global::<DocumentTitle>()
++                    .and_then(|provider| (provider.0)(project, project_path, cx))
++                {
++                    (Some(title.clone()), file_path, relative_path, Some(title))
++                } else {
++                    (file_name, file_path, relative_path, file_stem)
++                }
+             })
+             .unwrap_or((None, None, None, None));
+ 

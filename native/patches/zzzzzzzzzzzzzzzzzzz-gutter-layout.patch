@@ -1,0 +1,412 @@
+--- a/crates/editor/src/editor.rs
++++ b/crates/editor/src/editor.rs
+@@ -542,9 +542,15 @@
+ }
+ 
+ /// Optional display preferences supplied by an embedding application.
++#[derive(Default, Clone, Copy)]
++pub struct DocumentTopPadding {
++    pub normal: Pixels,
++    pub focused: Pixels,
++}
++
+ #[derive(Default)]
+ pub struct EditorDisplayOptions {
+-    pub document_top_padding: Pixels,
++    pub top_padding: DocumentTopPadding,
+     pub hide_syntax_colors: bool,
+     pub show_tab_paths: bool,
+ }
+@@ -1312,11 +1318,19 @@
+ 
+ #[derive(Default, Debug, Clone, Copy)]
+ pub struct GutterDimensions {
++    notebook_columns: Option<NotebookGutterColumns>,
+     pub left_padding: Pixels,
+     pub right_padding: Pixels,
+     pub width: Pixels,
+     pub margin: Pixels,
+     pub git_blame_entries_width: Option<Pixels>,
++}
++
++#[derive(Debug, Clone, Copy)]
++struct NotebookGutterColumns {
++    marker_start: Pixels,
++    marker_width: Pixels,
++    fold_width: Pixels,
+ }
+ 
+ impl GutterDimensions {
+@@ -1735,7 +1749,7 @@
+ impl GutterButtonIntent {
+     fn as_str(&self) -> &'static str {
+         match self {
+-            Self::SetBookmark => "Set Bookmark",
++            Self::SetBookmark => ui::localized("gutter.addBookmark", "Set Bookmark"),
+             Self::SetBreakpoint => "Set Breakpoint",
+         }
+     }
+@@ -1783,7 +1797,7 @@
+         const RIGHT_CLICK_HINT: &str = "right-click for more options";
+ 
+         if self.primary == self.secondary {
+-            return RIGHT_CLICK_HINT.to_string();
++            return ui::localized("gutter.optionsHint", RIGHT_CLICK_HINT).to_string();
+         }
+         let modifier_as_text = gpui::Keystroke {
+             modifiers: Modifiers::secondary_key(cx),
+@@ -1817,6 +1831,7 @@
+             this.child(
+                 h_flex()
+                     .justify_between()
++                    .gap_4()
+                     .child(intent.as_str())
+                     .child(key_binding),
+             )
+@@ -3240,14 +3255,26 @@
+     }
+ 
+     fn document_top_padding(&self, cx: &App) -> Pixels {
+-        if self.uses_zoom_column(cx) && self.document_buffer(cx).is_some() {
+-            return px(50.);
+-        }
+-        if matches!(self.mode, EditorMode::Full { .. }) && self.document_buffer(cx).is_some() {
+-            cx.try_global::<EditorDisplayOptions>().map_or(Pixels::ZERO, |options| options.document_top_padding)
++        let Some(options) = cx.try_global::<EditorDisplayOptions>() else {
++            return Pixels::ZERO;
++        };
++        if !self.mode.is_full() || self.document_buffer(cx).is_none() {
++            return Pixels::ZERO;
++        }
++        if self.uses_zoom_column(cx) {
++            options.top_padding.focused
+         } else {
+-            Pixels::ZERO
+-        }
++            options.top_padding.normal
++        }
++    }
++
++    /// Document-space scroll origin shared by rendering, hit testing and IME.
++    fn document_scroll_y(viewport_y: f64, padding: Pixels, line_height: Pixels, window: &Window) -> f64 {
++        if line_height.is_zero() {
++            return viewport_y;
++        }
++        let height = f64::from(line_height);
++        window.pixel_snap_f64(viewport_y * height - f64::from(padding)) / height
+     }
+ 
+     pub fn set_mode(&mut self, mode: EditorMode) {
+@@ -4423,9 +4450,9 @@
+             }))
+             .tooltip(move |_window, cx| {
+                 Tooltip::with_meta_in(
+-                    "Remove Bookmark",
++                    ui::localized("gutter.removeBookmark", "Remove Bookmark"),
+                     Some(&ToggleBookmark),
+-                    SharedString::from("Right-click for more options"),
++                    SharedString::from(ui::localized("gutter.optionsHint", "Right-click for more options")),
+                     &focus_handle,
+                     cx,
+                 )
+@@ -4551,9 +4578,9 @@
+         let bookmark = self.bookmark_at_row(row, window, cx);
+ 
+         let set_bookmark_msg = if bookmark.as_ref().is_some() {
+-            "Remove Bookmark"
++            ui::localized("gutter.removeBookmark", "Remove Bookmark")
+         } else {
+-            "Add Bookmark"
++            ui::localized("gutter.addBookmark", "Add Bookmark")
+         };
+         let has_bookmark = bookmark.as_ref().is_some();
+ 
+@@ -4805,7 +4832,7 @@
+                 alt_as_text.display(cx.platform_info().os)
+             ))
+         } else {
+-            SharedString::from("Right-click for more options")
++            SharedString::from(ui::localized("gutter.optionsHint", "Right-click for more options"))
+         };
+         IconButton::new(("breakpoint_indicator", row.0 as usize), icon)
+             .icon_size(IconSize::XSmall)
+@@ -12590,6 +12617,56 @@
+             let show_line_numbers = self
+                 .show_line_numbers
+                 .unwrap_or(gutter_settings.line_numbers);
++            let show_runnables = self.show_runnables.unwrap_or(gutter_settings.runnables);
++            let show_breakpoints = self.show_breakpoints.unwrap_or(gutter_settings.breakpoints);
++            let show_bookmarks = self.show_bookmarks.unwrap_or(gutter_settings.bookmarks);
++
++            let git_blame_entries_width =
++                self.git_blame_gutter_max_author_length
++                    .map(|max_author_length| {
++                        let renderer = cx.global::<GlobalBlameRenderer>().0.clone();
++
++                        let max_char_count = max_author_length.min(renderer.max_author_length())
++                            + ::git::SHORT_SHA_LENGTH
++                            + renderer.max_timestamp_width(cx);
++
++                        ch_advance * max_char_count
++                            + renderer.blame_entry_non_text_width(window, cx)
++                    });
++
++            let is_singleton = self.buffer_snapshot().is_singleton();
++
++            if is_singleton && self.mode.is_full() && cx.has_global::<EditorDisplayOptions>() {
++                let control_width = (ch_width * 3.).max(px(20.));
++                let marker_start = git_blame_entries_width.unwrap_or_default();
++                let marker_width = if show_bookmarks || show_breakpoints || show_runnables {
++                    control_width
++                } else {
++                    Pixels::ZERO
++                };
++                let fold_width = if gutter_settings.folds { control_width } else { Pixels::ZERO };
++                let number_padding = if show_line_numbers { ch_advance / 2. } else { Pixels::ZERO };
++                let number_width = if show_line_numbers {
++                    let digits = self.widest_line_number().max(1).ilog10() + 1;
++                    let widest_digit = ('0'..='9').filter_map(|digit| {
++                        cx.text_system().advance(font_id, font_size, digit).ok()
++                    }).map(|advance| advance.width).fold(ch_advance, Pixels::max);
++                    widest_digit * digits as f32
++                } else {
++                    Pixels::ZERO
++                };
++                let left_padding = marker_start + marker_width + number_padding;
++                let right_padding = number_padding + fold_width;
++                return GutterDimensions {
++                    notebook_columns: Some(NotebookGutterColumns { marker_start, marker_width, fold_width }),
++                    left_padding,
++                    right_padding,
++                    width: left_padding + number_width + right_padding,
++                    margin: GutterDimensions::default_gutter_margin(font_id, font_size, cx),
++                    git_blame_entries_width,
++                };
++            }
++
+             let line_gutter_width = if show_line_numbers {
+                 // Avoid flicker-like gutter resizes when the line number gains another digit by
+                 // only resizing the gutter on files with > 10**min_line_number_digits lines.
+@@ -12602,25 +12679,6 @@
+             } else {
+                 0.0.into()
+             };
+-
+-            let show_runnables = self.show_runnables.unwrap_or(gutter_settings.runnables);
+-            let show_breakpoints = self.show_breakpoints.unwrap_or(gutter_settings.breakpoints);
+-            let show_bookmarks = self.show_bookmarks.unwrap_or(gutter_settings.bookmarks);
+-
+-            let git_blame_entries_width =
+-                self.git_blame_gutter_max_author_length
+-                    .map(|max_author_length| {
+-                        let renderer = cx.global::<GlobalBlameRenderer>().0.clone();
+-
+-                        let max_char_count = max_author_length.min(renderer.max_author_length())
+-                            + ::git::SHORT_SHA_LENGTH
+-                            + renderer.max_timestamp_width(cx);
+-
+-                        ch_advance * max_char_count
+-                            + renderer.blame_entry_non_text_width(window, cx)
+-                    });
+-
+-            let is_singleton = self.buffer_snapshot().is_singleton();
+ 
+             let left_padding = git_blame_entries_width.unwrap_or(Pixels::ZERO)
+                 + if !is_singleton {
+@@ -12650,6 +12708,7 @@
+             };
+ 
+             GutterDimensions {
++                notebook_columns: None,
+                 left_padding,
+                 right_padding,
+                 width: line_gutter_width + left_padding + right_padding,
+--- a/crates/editor/src/element.rs
++++ b/crates/editor/src/element.rs
+@@ -1772,15 +1772,13 @@
+     fn prepaint_crease_toggles(
+         &self,
+         crease_toggles: &mut [Option<AnyElement>],
+-        line_height: Pixels,
+-        gutter_dimensions: &GutterDimensions,
++        gutter: &Gutter<'_>,
+         gutter_settings: crate::editor_settings::Gutter,
+-        scroll_position: gpui::Point<ScrollOffset>,
+-        start_row: DisplayRow,
+-        gutter_hitbox: &Hitbox,
+         window: &mut Window,
+         cx: &mut App,
+     ) {
++        let line_height = gutter.line_height;
++        let gutter_dimensions = gutter.dimensions;
+         for (ix, crease_toggle) in crease_toggles.iter_mut().enumerate() {
+             if let Some(crease_toggle) = crease_toggle {
+                 debug_assert!(gutter_settings.folds);
+@@ -1790,16 +1788,17 @@
+                 );
+                 let crease_toggle_size = crease_toggle.layout_as_root(available_space, window, cx);
+ 
+-                let display_row = DisplayRow(start_row.0 + ix as u32);
++                let display_row = DisplayRow(gutter.range.start.0 + ix as u32);
+                 let position = point(
+-                    gutter_dimensions.width - gutter_dimensions.right_padding,
+-                    line_height * (display_row.as_f64() - scroll_position.y) as f32,
++                    gutter_dimensions.width - gutter_dimensions.notebook_columns
++                        .map_or(gutter_dimensions.right_padding, |columns| columns.fold_width),
++                    gutter.row_y(display_row),
+                 );
+                 let centering_offset = point(
+-                    (gutter_dimensions.fold_area_width() - crease_toggle_size.width) / 2.,
++                    (gutter_dimensions.notebook_columns.map_or(gutter_dimensions.fold_area_width(), |columns| columns.fold_width) - crease_toggle_size.width) / 2.,
+                     (line_height - crease_toggle_size.height) / 2.,
+                 );
+-                let origin = gutter_hitbox.origin + position + centering_offset;
++                let origin = gutter.hitbox.origin + position + centering_offset;
+                 crease_toggle.prepaint_as_root(origin, available_space, window, cx);
+             }
+         }
+@@ -2903,17 +2902,10 @@
+ 
+                 let shaped_line =
+                     self.shape_line_number(SharedString::from(&line_number), color, window);
+-                let scroll_top =
+-                    gutter.scroll_position.y * ScrollPixelOffset::from(gutter.line_height);
+                 let line_origin = gutter.hitbox.origin
+                     + point(
+-                        gutter.hitbox.size.width
+-                            - shaped_line.width
+-                            - gutter.dimensions.right_padding,
+-                        ix as f32 * gutter.line_height
+-                            - Pixels::from(
+-                                scroll_top % ScrollPixelOffset::from(gutter.line_height),
+-                            ),
++                        gutter.hitbox.size.width - shaped_line.width - gutter.dimensions.right_padding,
++                        gutter.row_y(display_row),
+                     );
+ 
+                 #[cfg(not(test))]
+@@ -7017,6 +7009,10 @@
+ }
+ 
+ impl Gutter<'_> {
++    fn row_y(&self, row: DisplayRow) -> Pixels {
++        Pixels::from((row.as_f64() - self.scroll_position.y) * ScrollPixelOffset::from(self.line_height))
++    }
++
+     fn layout_item_skipping_folds(
+         &self,
+         display_row: DisplayRow,
+@@ -7079,11 +7075,11 @@
+         let git_gutter_width = EditorElement::gutter_strip_width(self.line_height, cx)
+             + self.dimensions.git_blame_entries_width.unwrap_or_default();
+ 
+-        let x = git_gutter_width + px(2.);
+-
+-        let mut y = Pixels::from(
+-            (row.as_f64() - self.scroll_position.y) * ScrollPixelOffset::from(self.line_height),
+-        );
++        let x = self.dimensions.notebook_columns.map_or(git_gutter_width + px(2.), |columns| {
++            columns.marker_start + (columns.marker_width - indicator_size.width) / 2.
++        });
++
++        let mut y = self.row_y(row);
+         y += (self.line_height - indicator_size.height) / 2.;
+ 
+         button.prepaint_as_root(
+@@ -8731,12 +8727,7 @@
+ 
+                     let mut scroll_position = snapshot.scroll_position();
+                     let viewport_scroll_y = scroll_position.y;
+-                    if !line_height.is_zero() {
+-                        scroll_position.y -= f64::from(top_padding / line_height);
+-                        scroll_position.y = window
+-                            .pixel_snap_f64(scroll_position.y * f64::from(line_height))
+-                            / f64::from(line_height);
+-                    }
++                    scroll_position.y = Editor::document_scroll_y(viewport_scroll_y, top_padding, line_height, window);
+                     // The scroll position is a fractional point, the whole number of which represents
+                     // the top of the window in terms of display rows.
+                     // We add clipped_top_in_lines to skip rows that are clipped by parent containers,
+@@ -9857,12 +9848,8 @@
+                     window.with_element_namespace("crease_toggles", |window| {
+                         self.prepaint_crease_toggles(
+                             &mut crease_toggles,
+-                            line_height,
+-                            &gutter_dimensions,
++                            &gutter,
+                             gutter_settings,
+-                            scroll_position,
+-                            start_row,
+-                            &gutter_hitbox,
+                             window,
+                             cx,
+                         )
+@@ -11707,6 +11694,7 @@
+ 
+     fn test_gutter(line_height: Pixels, snapshot: &EditorSnapshot) -> Gutter<'_> {
+         const DIMENSIONS: GutterDimensions = GutterDimensions {
++            notebook_columns: None,
+             left_padding: Pixels::ZERO,
+             right_padding: Pixels::ZERO,
+             width: px(30.0),
+--- a/crates/editor/src/element/mouse.rs
++++ b/crates/editor/src/element/mouse.rs
+@@ -176,7 +176,11 @@
+             indicator.is_active && start_row == valid_point.row()
+         });
+ 
+-        let gutter_hover_button = if gutter_hovered
++        let over_marker_column = editor.gutter_dimensions.notebook_columns.is_none_or(|columns| {
++            let offset = event.position.x - gutter_hitbox.left() - columns.marker_start;
++            offset >= Pixels::ZERO && offset < columns.marker_width
++        });
++        let gutter_hover_button = if gutter_hovered && over_marker_column
+             && !is_on_diff_review_button_row
+             && split_side != Some(SplitSide::Left)
+         {
+--- a/crates/editor/src/fold.rs
++++ b/crates/editor/src/fold.rs
+@@ -59,6 +59,10 @@
+             Some(
+                 Disclosure::new(("gutter_crease", buffer_row.0), !folded)
+                     .toggle_state(folded)
++                    .when(cx.has_global::<EditorDisplayOptions>(), |button| {
++                        let title = if folded { ui::localized("gutter.unfold", "Unfold") } else { ui::localized("gutter.fold", "Fold") };
++                        button.tooltip(ui::Tooltip::for_action_title_in(title, &actions::ToggleFold, &editor.focus_handle(cx)))
++                    })
+                     .on_click(window.listener_for(&editor, move |this, _e, window, cx| {
+                         if folded {
+                             this.unfold_at(buffer_row, window, cx);
+--- a/crates/editor/src/input.rs
++++ b/crates/editor/src/input.rs
+@@ -3111,8 +3111,8 @@
+                     + self.gutter_dimensions.full_width(),
+             ) - scroll_left,
+         );
+-        let y = self.document_top_padding(cx)
+-            + line_height * (start.row().as_f64() - scroll_position.y) as f32;
++        let scroll_y = Self::document_scroll_y(scroll_position.y, self.document_top_padding(cx), line_height, window);
++        let y = Pixels::from((start.row().as_f64() - scroll_y) * f64::from(line_height));
+ 
+         Some(Bounds {
+             origin: element_bounds.origin + point(x, y),
+--- a/crates/command_palette/src/command_palette.rs
++++ b/crates/command_palette/src/command_palette.rs
+@@ -36,7 +36,7 @@
+ actions!(command_palette, [RemoveSelected]);
+ 
+ /// Menu labels and parameterized actions supplied by the host for the current locale.
+-pub struct MenuCommands(pub fn(&Workspace, &App) -> Vec<MenuCommand>);
++pub struct MenuCommands(pub fn(&Workspace, &Window, &App) -> Vec<MenuCommand>);
+ 
+ pub struct MenuCommand {
+     pub enabled: bool,
+@@ -117,7 +117,7 @@
+         };
+ 
+         let menu = cx.try_global::<MenuCommands>()
+-            .map(|menu| (menu.0)(workspace, cx))
++            .map(|menu| (menu.0)(workspace, window, cx))
+             .unwrap_or_default();
+         let entity = cx.weak_entity();
+         workspace.toggle_modal(window, cx, move |window, cx| {

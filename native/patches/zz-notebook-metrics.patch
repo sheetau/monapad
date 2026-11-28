@@ -1,0 +1,168 @@
+--- a/crates/encoding_selector/src/active_buffer_encoding.rs
++++ b/crates/encoding_selector/src/active_buffer_encoding.rs
+@@ -87,7 +87,7 @@
+ 
+         div().child(
+             Button::new("change-encoding", text)
+-                .label_size(LabelSize::Small)
++                .height(gpui::px(20.)).label_size(LabelSize::Small)
+                 .tab_index(0isize)
+                 .on_click(cx.listener(move |this, _, window, cx| {
+                     if disabled {
+--- a/crates/go_to_line/src/cursor_position.rs
++++ b/crates/go_to_line/src/cursor_position.rs
+@@ -224,7 +224,7 @@
+ 
+             el.child(
+                 Button::new("go-to-line-column", text)
+-                    .label_size(LabelSize::Small)
++                    .height(gpui::px(20.)).label_size(LabelSize::Small)
+                     .tab_index(0isize)
+                     .aria_label(format!(
+                         "Line {}, column {}",
+--- a/crates/language_selector/src/active_buffer_language.rs
++++ b/crates/language_selector/src/active_buffer_language.rs
+@@ -54,7 +54,7 @@
+ 
+             el.child(
+                 Button::new("change-language", active_language_text.clone())
+-                    .label_size(LabelSize::Small)
++                    .height(gpui::px(20.)).label_size(LabelSize::Small)
+                     .tab_index(0isize)
+                     .aria_label(format!("Language: {active_language_text}"))
+                     .on_click(cx.listener(|this, _, window, cx| {
+--- a/crates/line_ending_selector/src/line_ending_indicator.rs
++++ b/crates/line_ending_selector/src/line_ending_indicator.rs
+@@ -39,7 +39,7 @@
+         div().when_some(self.line_ending.as_ref(), |el, line_ending| {
+             el.child(
+                 Button::new("change-line-ending", line_ending.label())
+-                    .label_size(LabelSize::Small)
++                    .height(gpui::px(20.)).label_size(LabelSize::Small)
+                     .tab_index(0isize)
+                     .on_click(cx.listener(|this, _, window, cx| {
+                         if let Some(editor) = this.active_editor.as_ref() {
+--- a/crates/search/src/search_status_button.rs
++++ b/crates/search/src/search_status_button.rs
+@@ -29,7 +29,7 @@
+         let focus_handle = self.pane_item_focus_handle.clone();
+         button.child(
+             IconButton::new("project-search-indicator", SEARCH_ICON)
+-                .icon_size(IconSize::Small)
++                .square_size(gpui::px(20.)).icon_size(IconSize::Small)
+                 .tab_index(0isize)
+                 .aria_label("Project Search")
+                 .tooltip(move |_window, cx| {
+--- a/crates/ui/src/components/button/button.rs
++++ b/crates/ui/src/components/button/button.rs
+@@ -175,6 +175,12 @@
+     /// Defines the size of the button's label.
+     pub fn label_size(mut self, label_size: impl Into<Option<LabelSize>>) -> Self {
+         self.label_size = label_size.into();
++        self
++    }
++
++    /// Set an explicit height for bars with fixed-height controls.
++    pub fn height(mut self, height: gpui::Pixels) -> Self {
++        self.base = self.base.height(height.into());
+         self
+     }
+ 
+--- a/crates/ui/src/components/tooltip.rs
++++ b/crates/ui/src/components/tooltip.rs
+@@ -220,7 +220,7 @@
+             .border_1()
+             .border_color(app.theme().colors().border)
+             .font(ui_font)
+-            .text_size(gpui::px(11.))
++            .text_size(gpui::px(crate::TEXT_SM))
+             .text_color(app.theme().colors().text)
+             .py_1()
+             .px_2()
+--- a/crates/ui/src/styles/elevation.rs
++++ b/crates/ui/src/styles/elevation.rs
+@@ -47,11 +47,11 @@
+             ElevationIndex::EditorSurface => vec![],
+ 
+             ElevationIndex::ElevatedSurface => vec![
+-                BoxShadow::new(px(0.), px(2.), hsla(0., 0., 0., 0.12)).blur_radius(px(3.)),
++                BoxShadow::new(px(0.), px(2.), hsla(0., 0., 0., 0.22)).blur_radius(px(4.)),
+                 BoxShadow::new(
+                     px(0.),
+                     px(1.),
+-                    hsla(0., 0., 0., if is_light { 0.03 } else { 0.06 }),
++                    hsla(0., 0., 0., if is_light { 0.07 } else { 0.12 }),
+                 ),
+             ],
+ 
+--- a/crates/ui/src/styles/typography.rs
++++ b/crates/ui/src/styles/typography.rs
+@@ -129,16 +129,22 @@
+     // Terminal,
+ }
+ 
++/// Notebook UI type scale, in logical pixels at the reference rem size.
++pub const TEXT_XS: f32 = 10.;
++pub const TEXT_SM: f32 = 11.;
++pub const TEXT_MD: f32 = 12.;
++pub const TEXT_LG: f32 = 14.;
++
+ impl TextSize {
+     /// Returns the text size in rems.
+     pub fn rems(self, cx: &App) -> Rems {
+         let settings = theme::theme_settings(cx);
+ 
+         match self {
+-            Self::Large => rems_from_px(16_f32),
+-            Self::Default => rems_from_px(14_f32),
+-            Self::Small => rems_from_px(12_f32),
+-            Self::XSmall => rems_from_px(10_f32),
++            Self::Large => rems_from_px(TEXT_LG),
++            Self::Default => rems_from_px(TEXT_MD),
++            Self::Small => rems_from_px(TEXT_MD),
++            Self::XSmall => rems_from_px(TEXT_XS),
+             Self::Ui => rems_from_px(settings.ui_font_size(cx)),
+             Self::Editor => rems_from_px(settings.buffer_font_size(cx)),
+         }
+@@ -148,10 +154,10 @@
+         let settings = theme::theme_settings(cx);
+ 
+         match self {
+-            Self::Large => px(16.),
+-            Self::Default => px(14.),
+-            Self::Small => px(12.),
+-            Self::XSmall => px(10.),
++            Self::Large => px(TEXT_LG),
++            Self::Default => px(TEXT_MD),
++            Self::Small => px(TEXT_MD),
++            Self::XSmall => px(TEXT_XS),
+             Self::Ui => settings.ui_font_size(cx),
+             Self::Editor => settings.buffer_font_size(cx),
+         }
+--- a/crates/workspace/src/status_bar.rs
++++ b/crates/workspace/src/status_bar.rs
+@@ -149,8 +149,8 @@
+             .w_full()
+             .justify_between()
+             .gap(DynamicSpacing::Base08.rems(cx))
+-            .map(|bar| if let Some(frame) = cx.try_global::<crate::EditorFrame>() {
+-                bar.px(frame.inset).pt(frame.gap).pb(frame.inset)
++            .map(|bar| if cx.has_global::<crate::EditorFrame>() {
++                bar.h(px(20.)).flex_none()
+             } else { bar.p(DynamicSpacing::Base04.rems(cx)) })
+             .bg(cx.theme().colors().status_bar_background)
+             .map(|el| match window.window_decorations() {
+--- a/crates/workspace/src/workspace.rs
++++ b/crates/workspace/src/workspace.rs
+@@ -10641,7 +10641,10 @@
+                             .children(self.render_notifications(window, cx)),
+                     )
+                     .when(self.status_bar_visible(cx), |parent| {
+-                        parent.child(self.status_bar.clone())
++                        if let Some(frame) = cx.try_global::<EditorFrame>() {
++                            parent.child(div().w_full().flex_none().px(frame.inset).pt(frame.gap).pb(frame.inset)
++                                .child(self.status_bar.clone()))
++                        } else { parent.child(self.status_bar.clone()) }
+                     })
+                     .child(self.toast_layer.clone()),
+             )

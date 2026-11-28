@@ -1,0 +1,10 @@
+--- a/crates/gpui/src/elements/div.rs
++++ b/crates/gpui/src/elements/div.rs
+@@ -3083,6 +3083,7 @@
+ 
+                         let mut pending_mouse_down = pending_mouse_down.borrow_mut();
+                         if let Some(mouse_down) = pending_mouse_down.clone()
++                            && event.pressed_button == Some(MouseButton::Left)
+                             && !cx.has_active_drag()
+                             && (event.position - mouse_down.position).magnitude() > DRAG_THRESHOLD
+                             && let Some(listener) = drag_listener.take()

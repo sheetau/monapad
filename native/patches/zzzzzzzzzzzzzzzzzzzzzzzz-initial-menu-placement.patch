@@ -1,0 +1,424 @@
+--- a/crates/gpui/src/elements/anchored.rs
++++ b/crates/gpui/src/elements/anchored.rs
+@@ -1,4 +1,4 @@
+-use std::{cell::Cell, cmp::Ordering, rc::Rc};
++use std::cmp::Ordering;
+ 
+ use smallvec::SmallVec;
+ 
+@@ -19,7 +19,7 @@
+     children: SmallVec<[AnyElement; 2]>,
+     anchor: Anchor,
+     fit_mode: AnchoredFitMode,
+-    vertical_flip: Option<Rc<Cell<Option<bool>>>>,
++    vertical_flip: Option<bool>,
+     placement: Placement,
+     position_mode: AnchoredPositionMode,
+     offset: Option<Point<Pixels>>,
+@@ -50,129 +50,23 @@
+ }
+ 
+ impl Anchored {
+-    /// Keep the first vertical attachment decision while the contents change size.
+-    pub fn remember_vertical_flip(mut self, flip: Rc<Cell<Option<bool>>>) -> Self {
+-        self.vertical_flip = Some(flip);
+-        self
+-    }
+-
+-    /// Sets which corner of the anchored element should be anchored to the current position.
+-    pub fn anchor(mut self, anchor: Anchor) -> Self {
+-        self.anchor = anchor;
+-        self
+-    }
+-
+-    /// Sets the position in window coordinates
+-    /// (otherwise the location the anchored element is rendered is used)
+-    pub fn position(mut self, anchor: Point<Pixels>) -> Self {
+-        self.placement = Placement::At(anchor);
+-        self
+-    }
+-
+-    /// Places the element next to `target`, with the element's [`Anchored::anchor`] corner
+-    /// on `corner` of `target`. For example, a submenu puts its top-left corner on its row's
+-    /// top-right corner. Use this instead of [`Anchored::position`].
+-    ///
+-    /// If the element doesn't fit in the window, it moves to the other side of `target`, as
+-    /// long as that side fits better. A submenu moves from the right of its row to the left,
+-    /// and a dropdown moves from below its button to above. The offset flips with it.
+-    /// [`AnchoredFitMode::SwitchAnchor`] has no effect here.
+-    pub fn attach(mut self, target: Bounds<Pixels>, corner: Anchor) -> Self {
+-        self.placement = Placement::Attached { target, corner };
+-        self
+-    }
+-
+-    /// Offset the final position by this amount.
+-    /// Useful when you want to anchor to an element but offset from it, such as in PopoverMenu.
+-    pub fn offset(mut self, offset: Point<Pixels>) -> Self {
+-        self.offset = Some(offset);
+-        self
+-    }
+-
+-    /// Sets the position mode for this anchored element. Local will have this
+-    /// interpret its [`Anchored::position`] or [`Anchored::attach`] target as
+-    /// relative to the parent element. While Window will have it interpret the
+-    /// position as relative to the window.
+-    pub fn position_mode(mut self, mode: AnchoredPositionMode) -> Self {
+-        self.position_mode = mode;
+-        self
+-    }
+-
+-    /// Snap to window edge instead of switching anchor corner when an overflow would occur.
+-    pub fn snap_to_window(mut self) -> Self {
+-        self.fit_mode = AnchoredFitMode::SnapToWindow;
+-        self
+-    }
+-
+-    /// Snap to window edge and leave some margins.
+-    pub fn snap_to_window_with_margin(mut self, edges: impl Into<Edges<Pixels>>) -> Self {
+-        self.fit_mode = AnchoredFitMode::SnapToWindowWithMargin(edges.into());
+-        self
+-    }
+-}
+-
+-impl ParentElement for Anchored {
+-    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+-        self.children.extend(elements)
+-    }
+-}
+-
+-impl Element for Anchored {
+-    type RequestLayoutState = AnchoredState;
+-    type PrepaintState = ();
+-
+-    fn id(&self) -> Option<crate::ElementId> {
+-        None
+-    }
+-
+-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+-        None
+-    }
+-
+-    fn request_layout(
+-        &mut self,
+-        _id: Option<&GlobalElementId>,
+-        _inspector_id: Option<&InspectorElementId>,
+-        window: &mut Window,
+-        cx: &mut App,
+-    ) -> (crate::LayoutId, Self::RequestLayoutState) {
+-        let child_layout_ids = self
+-            .children
+-            .iter_mut()
+-            .map(|child| child.request_layout(window, cx))
+-            .collect::<SmallVec<_>>();
+-
+-        let anchored_style = Style {
+-            position: Position::Absolute,
+-            display: Display::Flex,
+-            ..Style::default()
+-        };
+-
+-        let layout_id = window.request_layout(anchored_style, child_layout_ids.iter().copied(), cx);
+-
+-        (layout_id, AnchoredState { child_layout_ids })
+-    }
+-
+-    fn prepaint(
+-        &mut self,
+-        _id: Option<&GlobalElementId>,
+-        _inspector_id: Option<&InspectorElementId>,
++    /// Choose the side for window-relative attached content before laying out its visible view.
++    pub fn would_flip_vertically(&self, size: Size<Pixels>, window: &Window) -> bool {
++        self.fitted_bounds(Bounds::default(), size, window).1
++    }
++
++    /// Keep the attachment side fixed as the contents change size.
++    pub fn with_vertical_flip(mut self, flipped: bool) -> Self {
++        self.vertical_flip = Some(flipped);
++        self
++    }
++
++    fn fitted_bounds(
++        &self,
+         bounds: Bounds<Pixels>,
+-        request_layout: &mut Self::RequestLayoutState,
+-        window: &mut Window,
+-        cx: &mut App,
+-    ) {
+-        if request_layout.child_layout_ids.is_empty() {
+-            return;
+-        }
+-
+-        let children_bounds = request_layout
+-            .child_layout_ids
+-            .iter()
+-            .map(|id| window.layout_bounds(*id))
+-            .reduce(|acc, bounds| acc.union(&bounds))
+-            .unwrap();
+-
++        child_size: Size<Pixels>,
++        window: &Window,
++    ) -> (Bounds<Pixels>, bool) {
+         let anchor_position = match self.placement {
+             Placement::InPlace => None,
+             Placement::At(position) => Some(position),
+@@ -181,7 +75,7 @@
+         let (origin, mut desired) = self.position_mode.get_position_and_bounds(
+             anchor_position,
+             self.anchor,
+-            children_bounds.size,
++            child_size,
+             bounds,
+             self.offset,
+         );
+@@ -191,6 +85,7 @@
+             size: window.viewport_size(),
+         };
+ 
++        let mut flipped_vertically = false;
+         if let Placement::Attached { target, mut corner } = self.placement {
+             // Compare against the window edges, not the snap margin, so an element that
+             // already fits doesn't move. The client inset doesn't count as room either,
+@@ -213,10 +108,8 @@
+                 let is_outside_target = corner_side != Ordering::Equal
+                     && side_along(anchor, axis) == corner_side.reverse();
+                 let overflow = overflow_along(desired, axis);
+-                let memory = self.vertical_flip.as_ref().filter(|_| axis == Axis::Vertical);
+-                let previous = memory.and_then(|flip| flip.get());
++                let previous = self.vertical_flip.filter(|_| axis == Axis::Vertical);
+                 if !is_outside_target || (overflow == px(0.) && previous != Some(true)) {
+-                    if let Some(memory) = memory { memory.set(Some(false)); }
+                     continue;
+                 }
+ 
+@@ -229,13 +122,13 @@
+                 let (_, flipped) = self.position_mode.get_position_and_bounds(
+                     Some(target.corner(flipped_corner)),
+                     flipped_anchor,
+-                    children_bounds.size,
++                    child_size,
+                     bounds,
+                     Some(flipped_offset),
+                 );
+                 let flip = previous.unwrap_or_else(|| overflow_along(flipped, axis) < overflow);
+-                if let Some(memory) = memory { memory.set(Some(flip)); }
+                 if flip {
++                    flipped_vertically |= axis == Axis::Vertical;
+                     corner = flipped_corner;
+                     anchor = flipped_anchor;
+                     offset = flipped_offset;
+@@ -249,7 +142,7 @@
+                 let switched = Bounds::from_anchor_and_size(
+                     anchor.other_side_along(Axis::Horizontal),
+                     origin,
+-                    children_bounds.size,
++                    child_size,
+                 );
+                 if !(switched.left() < limits.left() || switched.right() > limits.right()) {
+                     anchor = anchor.other_side_along(Axis::Horizontal);
+@@ -261,7 +154,7 @@
+                 let switched = Bounds::from_anchor_and_size(
+                     anchor.other_side_along(Axis::Vertical),
+                     origin,
+-                    children_bounds.size,
++                    child_size,
+                 );
+                 if !(switched.top() < limits.top() || switched.bottom() > limits.bottom()) {
+                     desired = switched;
+@@ -294,6 +187,127 @@
+             desired.origin.y = limits.origin.y + edges.top;
+         }
+ 
++        (desired, flipped_vertically)
++    }
++
++    /// Sets which corner of the anchored element should be anchored to the current position.
++    pub fn anchor(mut self, anchor: Anchor) -> Self {
++        self.anchor = anchor;
++        self
++    }
++
++    /// Sets the position in window coordinates
++    /// (otherwise the location the anchored element is rendered is used)
++    pub fn position(mut self, anchor: Point<Pixels>) -> Self {
++        self.placement = Placement::At(anchor);
++        self
++    }
++
++    /// Places the element next to `target`, with the element's [`Anchored::anchor`] corner
++    /// on `corner` of `target`. For example, a submenu puts its top-left corner on its row's
++    /// top-right corner. Use this instead of [`Anchored::position`].
++    ///
++    /// If the element doesn't fit in the window, it moves to the other side of `target`, as
++    /// long as that side fits better. A submenu moves from the right of its row to the left,
++    /// and a dropdown moves from below its button to above. The offset flips with it.
++    /// [`AnchoredFitMode::SwitchAnchor`] has no effect here.
++    pub fn attach(mut self, target: Bounds<Pixels>, corner: Anchor) -> Self {
++        self.placement = Placement::Attached { target, corner };
++        self
++    }
++
++    /// Offset the final position by this amount.
++    /// Useful when you want to anchor to an element but offset from it, such as in PopoverMenu.
++    pub fn offset(mut self, offset: Point<Pixels>) -> Self {
++        self.offset = Some(offset);
++        self
++    }
++
++    /// Sets the position mode for this anchored element. Local will have this
++    /// interpret its [`Anchored::position`] or [`Anchored::attach`] target as
++    /// relative to the parent element. While Window will have it interpret the
++    /// position as relative to the window.
++    pub fn position_mode(mut self, mode: AnchoredPositionMode) -> Self {
++        self.position_mode = mode;
++        self
++    }
++
++    /// Snap to window edge instead of switching anchor corner when an overflow would occur.
++    pub fn snap_to_window(mut self) -> Self {
++        self.fit_mode = AnchoredFitMode::SnapToWindow;
++        self
++    }
++
++    /// Snap to window edge and leave some margins.
++    pub fn snap_to_window_with_margin(mut self, edges: impl Into<Edges<Pixels>>) -> Self {
++        self.fit_mode = AnchoredFitMode::SnapToWindowWithMargin(edges.into());
++        self
++    }
++}
++
++impl ParentElement for Anchored {
++    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
++        self.children.extend(elements)
++    }
++}
++
++impl Element for Anchored {
++    type RequestLayoutState = AnchoredState;
++    type PrepaintState = ();
++
++    fn id(&self) -> Option<crate::ElementId> {
++        None
++    }
++
++    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
++        None
++    }
++
++    fn request_layout(
++        &mut self,
++        _id: Option<&GlobalElementId>,
++        _inspector_id: Option<&InspectorElementId>,
++        window: &mut Window,
++        cx: &mut App,
++    ) -> (crate::LayoutId, Self::RequestLayoutState) {
++        let child_layout_ids = self
++            .children
++            .iter_mut()
++            .map(|child| child.request_layout(window, cx))
++            .collect::<SmallVec<_>>();
++
++        let anchored_style = Style {
++            position: Position::Absolute,
++            display: Display::Flex,
++            ..Style::default()
++        };
++
++        let layout_id = window.request_layout(anchored_style, child_layout_ids.iter().copied(), cx);
++
++        (layout_id, AnchoredState { child_layout_ids })
++    }
++
++    fn prepaint(
++        &mut self,
++        _id: Option<&GlobalElementId>,
++        _inspector_id: Option<&InspectorElementId>,
++        bounds: Bounds<Pixels>,
++        request_layout: &mut Self::RequestLayoutState,
++        window: &mut Window,
++        cx: &mut App,
++    ) {
++        if request_layout.child_layout_ids.is_empty() {
++            return;
++        }
++
++        let children_bounds = request_layout
++            .child_layout_ids
++            .iter()
++            .map(|id| window.layout_bounds(*id))
++            .reduce(|acc, bounds| acc.union(&bounds))
++            .unwrap();
++
++        let (desired, _) = self.fitted_bounds(bounds, children_bounds.size, window);
+         let offset = desired.origin - bounds.origin;
+         let offset = point(offset.x.round(), offset.y.round());
+ 
+--- a/crates/ui/src/components/popover_menu.rs
++++ b/crates/ui/src/components/popover_menu.rs
+@@ -1,4 +1,4 @@
+-use std::{cell::{Cell, RefCell}, rc::Rc};
++use std::{cell::RefCell, rc::Rc};
+ 
+ use gpui::{
+     Anchor, AnyElement, AnyView, App, Bounds, DismissEvent, DispatchPhase, Element, ElementId,
+@@ -328,7 +328,7 @@
+ pub struct PopoverMenuElementState<M> {
+     menu: Rc<RefCell<Option<Entity<M>>>>,
+     child_bounds: Option<Bounds<Pixels>>,
+-    vertical_flip: Option<(gpui::EntityId, Rc<Cell<Option<bool>>>)>,
++    vertical_flip: Option<(gpui::EntityId, bool)>,
+ }
+ 
+ impl<M> Clone for PopoverMenuElementState<M> {
+@@ -388,24 +388,6 @@
+                     let anchored = anchored()
+                         .snap_to_window_with_margin(px(8.))
+                         .anchor(self.anchor);
+-                    let anchored = if let Some(placed) = self.on_vertical_side {
+-                        let id = menu.entity_id();
+-                        let memory = &mut element_state.vertical_flip;
+-                        if memory.as_ref().is_none_or(|(owner, _)| *owner != id) {
+-                            let flip: Rc<Cell<Option<bool>>> = Rc::default();
+-                            let result = flip.clone();
+-                            let owner = menu.downgrade();
+-                            window.on_next_frame(move |_, cx| {
+-                                if let Some(flipped) = result.get() {
+-                                    owner.update(cx, |menu, cx| placed(menu, flipped, cx)).ok();
+-                                }
+-                            });
+-                            *memory = Some((id, flip));
+-                        }
+-                        anchored.remember_vertical_flip(memory.as_ref().unwrap().1.clone())
+-                    } else {
+-                        anchored
+-                    };
+                     let anchored = match element_state.child_bounds {
+                         // The offset is doubled on purpose. This used to add it twice, and
+                         // callers picked their offsets with that in mind.
+@@ -413,6 +395,27 @@
+                             .attach(child_bounds, self.resolved_attach())
+                             .offset(offset + offset),
+                         None => anchored.offset(offset),
++                    };
++                    let anchored = if let (Some(placed), Some(_)) =
++                        (self.on_vertical_side, element_state.child_bounds)
++                    {
++                        let id = menu.entity_id();
++                        let flipped = match element_state.vertical_flip {
++                            Some((owner, side)) if owner == id => side,
++                            _ => {
++                                let measured = menu.clone().into_any_element().layout_as_root(
++                                    size(gpui::AvailableSpace::MaxContent, gpui::AvailableSpace::MaxContent),
++                                    window, cx,
++                                );
++                                let side = anchored.would_flip_vertically(measured, window);
++                                menu.update(cx, |menu, cx| placed(menu, side, cx));
++                                element_state.vertical_flip = Some((id, side));
++                                side
++                            }
++                        };
++                        anchored.with_vertical_flip(flipped)
++                    } else {
++                        anchored
+                     };
+                     let mut element = deferred(anchored.child(div().occlude().child(menu.clone())))
+                         .with_priority(1)

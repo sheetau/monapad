@@ -1,0 +1,111 @@
+--- a/crates/project_panel/src/project_panel.rs
++++ b/crates/project_panel/src/project_panel.rs
+@@ -139,19 +139,13 @@
+     }
+ }
+ 
+-pub type EntryComparator = Box<dyn Fn(&Entry, &Entry) -> cmp::Ordering + Send + Sync>;
+-
+-/// Optional host additions to the existing file tree. The comparator must keep descendants
+-/// with their parent and may return Equal to delegate ties to the configured Zed sort.
++/// Notebook labels and file actions layered on the native project tree.
+ #[derive(Clone)]
+ pub struct EntryCustomization {
+     pub sidebar_label: fn() -> &'static str,
+-    pub display_name: fn(&Path, &Entry, &App) -> Option<String>,
++    pub display_name: fn(&Path, &Entry, Option<Entity<language::Buffer>>, &mut Window, &mut App) -> Option<String>,
+     pub label_size: LabelSize,
+-    pub order: Arc<dyn Fn(&worktree::Snapshot) -> Option<EntryComparator> + Send + Sync>,
+     pub menu: fn(ContextMenu, &Path, &App) -> ContextMenu,
+-    pub badge: fn(&Path, &Entry, &App) -> Option<IconName>,
+-    pub reorder: fn(&worktree::Snapshot, &Entry, &Entry, &mut Window, &mut App) -> bool,
+ }
+ impl gpui::Global for EntryCustomization {}
+ 
+@@ -3164,9 +3158,6 @@
+         let sort_mode = ProjectPanelSettings::get_global(cx).sort_mode;
+         let sort_order = ProjectPanelSettings::get_global(cx).sort_order;
+         sort_worktree_entries(&mut siblings, sort_mode, sort_order);
+-        if let Some(compare) = cx.try_global::<EntryCustomization>().and_then(|custom| (custom.order)(&worktree_snapshot)) {
+-            siblings.sort_by(|a, b| compare(a, b));
+-        }
+         let sibling_entry_index = siblings
+             .iter()
+             .position(|sibling| sibling.id == latest_entry.id)?;
+@@ -4688,7 +4679,6 @@
+         let hide_root = settings.hide_root && visible_worktrees.len() == 1;
+         let hide_hidden = settings.hide_hidden;
+ 
+-        let customization = cx.try_global::<EntryCustomization>().cloned();
+         let visible_entries_task = cx.spawn_in(window, async move |this, cx| {
+             let new_state = cx
+                 .background_spawn(async move {
+@@ -4912,12 +4902,7 @@
+                             entry_iter.advance();
+                         }
+ 
+-                        if let Some(compare) = customization.as_ref().and_then(|custom| (custom.order)(&worktree_snapshot)) {
+-                            visible_worktree_entries.par_sort_by(|a, b| compare(a, b)
+-                                .then_with(|| cmp_worktree_entries(a, b, &sort_mode, &sort_order)));
+-                        } else {
+-                            par_sort_worktree_entries(&mut visible_worktree_entries, sort_mode, sort_order);
+-                        }
++                        par_sort_worktree_entries(&mut visible_worktree_entries, sort_mode, sort_order);
+                         new_state.visible_entries.push(VisibleEntriesForWorktree {
+                             worktree_id,
+                             entries: visible_worktree_entries,
+@@ -5338,23 +5323,6 @@
+             return;
+         }
+ 
+-        // Host-defined sibling ordering uses the same drag gesture as moving an entry.
+-        // Dropping into folders or holding the copy modifier follows the normal path.
+-        if is_file && !Self::is_copy_modifier_set(&window.modifiers()) && entries.len() == 1
+-            && let Some(reorder) = cx.try_global::<EntryCustomization>().map(|custom| custom.reorder)
+-            && let Some(source) = entries.first()
+-            && let Some(tree) = self.project.read(cx).worktree_for_entry(target_entry_id, cx)
+-        {
+-            let snapshot = tree.read(cx).snapshot();
+-            if let Some(from) = snapshot.entry_for_id(source.entry_id)
+-                && let Some(to) = snapshot.entry_for_id(target_entry_id)
+-                && from.path.parent() == to.path.parent()
+-                && reorder(&snapshot, from, to, window, cx)
+-            {
+-                return;
+-            }
+-        }
+-
+         if Self::is_copy_modifier_set(&window.modifiers()) {
+             let _ = maybe!({
+                 let project = self.project.read(cx);
+@@ -6191,13 +6159,17 @@
+         const GROUP_NAME: &str = "project_entry";
+ 
+         let kind = details.kind;
+-        let (badge, note_name) = cx.try_global::<EntryCustomization>().and_then(|host| {
+-            let tree = self.project.read(cx).worktree_for_id(details.worktree_id, cx)?;
++        let note_name = cx.try_global::<EntryCustomization>().map(|host| host.display_name).and_then(|display| {
++            let project = self.project.read(cx);
++            let tree = project.worktree_for_id(details.worktree_id, cx)?;
+             let tree = tree.read(cx);
+             let root = tree.abs_path();
+-            let entry = tree.entry_for_id(entry_id)?;
+-            Some(((host.badge)(&root, entry, cx), (host.display_name)(&root, entry, cx)))
+-        }).unwrap_or_default();
++            let entry = tree.entry_for_id(entry_id)?.clone();
++            let buffer = project.get_open_buffer(&project::ProjectPath {
++                worktree_id: details.worktree_id, path: entry.path.clone(),
++            }, cx);
++            display(&root, &entry, buffer, window, cx)
++        });
+         let is_sticky = details.sticky.is_some();
+         let sticky_index = details.sticky.as_ref().map(|this| this.sticky_index);
+         let settings = ProjectPanelSettings::get_global(cx);
+@@ -6714,7 +6686,6 @@
+             )
+             .child(
+                 ListItem::new(id)
+-                    .when_some(badge, |item, badge| item.child(Icon::new(badge).size(IconSize::XSmall)))
+                     .indent_level(depth)
+                     .indent_step_size(px(settings.indent_size))
+                     .spacing(match settings.entry_spacing {

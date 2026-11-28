@@ -1,0 +1,19 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,6 +1,7 @@
+ [workspace]
+ resolver = "2"
+ members = [
++    "crates/monapad_native",
+     "crates/acp_thread",
+     "crates/acp_tools",
+     "crates/action_log",
+@@ -1041,6 +1042,8 @@
+ ]
+ 
+ [patch.crates-io]
++# Grammar crates must use the same native Tree-sitter ABI as the editor.
++tree-sitter = { git = "https://github.com/tree-sitter/tree-sitter", rev = "cf5d3a63f9fa069fc32b9a73dc28830e427d5ee0" }
+ cpal = { git = "https://github.com/RustAudio/cpal", rev = "e1612d5d98152f8dc2a62e1b51ef7cbf4f7f26b7" }
+ # Unify `tree_sitter_language::LanguageFn` between crates.io grammar crates and
+ # the git tree-sitter above; two instances of the crate would make grammar

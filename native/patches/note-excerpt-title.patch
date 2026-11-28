@@ -1,0 +1,44 @@
+--- a/crates/editor/src/element/header.rs
++++ b/crates/editor/src/element/header.rs
+@@ -678,6 +678,15 @@
+     let can_open_excerpts = file.is_none_or(|file| file.can_open());
+     let path_style = file.map(|file| file.path_style(cx));
+     let relative_path = buffer.resolve_file_path(include_root, cx);
++    let document_title = cx.try_global::<workspace::DocumentTitle>().and_then(|titles| {
++        let project = editor_read.project.as_ref()?.read(cx);
++        let file = file?;
++        let path = project::ProjectPath {
++            worktree_id: file.worktree_id(cx),
++            path: file.path().clone(),
++        };
++        (titles.0)(project, &path, cx)
++    });
+     let (parent_path, filename) = match (&relative_path, path_style) {
+         (Some(path), Some(path_style)) => {
+             match path_style
+@@ -839,11 +848,14 @@
+                                     .map(SharedString::from)
+                                     .unwrap_or_else(|| MultiBuffer::DEFAULT_TITLE.into());
+ 
++                                let display_name = document_title
++                                    .map(SharedString::from)
++                                    .unwrap_or_else(|| filename.clone());
+                                 let full_path = match parent_path.as_deref() {
+                                     Some(parent) if !parent.is_empty() => {
+-                                        format!("{}{}", parent, filename.as_str())
++                                        format!("{}{}", parent, display_name.as_str())
+                                     }
+-                                    _ => filename.as_str().to_string(),
++                                    _ => display_name.to_string(),
+                                 };
+ 
+                                 path_header
+@@ -859,7 +871,7 @@
+                                                 )
+                                             })
+                                             .child(
+-                                                Label::new(filename)
++                                                Label::new(display_name)
+                                                     .single_line()
+                                                     .color(file_status_label_color(file_status))
+                                                     .buffer_font(cx)

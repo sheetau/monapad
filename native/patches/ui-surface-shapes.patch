@@ -1,0 +1,56 @@
+--- a/crates/ui/src/components/list/list_item.rs
++++ b/crates/ui/src/components/list/list_item.rs
+@@ -322,13 +322,13 @@
+                 .when(self.selectable && !self.disabled, |this| {
+                     this.hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
+                         .active(|style| style.bg(cx.theme().colors().ghost_element_active))
+-                        .when(self.outlined, |this| this.rounded_sm())
++                        .when(self.outlined, |this| this.rounded(gpui::px(5.)))
+                         .when(self.selected, |this| {
+                             this.bg(cx.theme().colors().ghost_element_selected)
+                         })
+                 })
+             })
+-            .when(self.rounded, |this| this.rounded_sm())
++            .when(self.rounded, |this| this.rounded(gpui::px(5.)))
+             .when_some(self.on_hover, |this, on_hover| this.on_hover(on_hover))
+             .child(
+                 h_flex()
+@@ -391,7 +391,7 @@
+                     .when(self.outlined, |this| {
+                         this.border_1()
+                             .border_color(cx.theme().colors().border)
+-                            .rounded_sm()
++                            .rounded(gpui::px(5.))
+                             .overflow_hidden()
+                     })
+                     .when_some(self.on_secondary_mouse_down, |this, on_mouse_down| {
+@@ -402,7 +402,7 @@
+                     .when_some(self.tooltip, |this, tooltip| this.tooltip(tooltip))
+                     .map(|this| {
+                         if self.inset {
+-                            this.rounded_sm()
++                            this.rounded(gpui::px(5.))
+                         } else {
+                             // When an item is not inset draw the indent spacing inside of the item
+                             this.ml(self.indent_level as f32 * self.indent_step_size)
+--- a/crates/ui/src/traits/styled_ext.rs
++++ b/crates/ui/src/traits/styled_ext.rs
+@@ -5,7 +5,7 @@
+ 
+ fn elevated<E: Styled>(this: E, cx: &App, index: ElevationIndex) -> E {
+     this.bg(cx.theme().colors().elevated_surface_background)
+-        .rounded_lg()
++        .rounded(gpui::px(5.))
+         .border_1()
+         .border_color(cx.theme().colors().border_variant)
+         .shadow(index.shadow(cx))
+@@ -13,7 +13,7 @@
+ 
+ fn elevated_borderless<E: Styled>(this: E, cx: &mut App, index: ElevationIndex) -> E {
+     this.bg(cx.theme().colors().elevated_surface_background)
+-        .rounded_lg()
++        .rounded(gpui::px(5.))
+         .shadow(index.shadow(cx))
+ }
+ 

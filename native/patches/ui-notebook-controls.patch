@@ -1,0 +1,128 @@
+--- a/crates/ui/src/components/button/button_like.rs
++++ b/crates/ui/src/components/button/button_like.rs
+@@ -807,10 +807,10 @@
+             })
+             .when(is_outlined, |this| this.border_1())
+             .when_some(self.rounding, |this, rounding| {
+-                this.when(rounding.top_left, |this| this.rounded_tl_sm())
+-                    .when(rounding.top_right, |this| this.rounded_tr_sm())
+-                    .when(rounding.bottom_right, |this| this.rounded_br_sm())
+-                    .when(rounding.bottom_left, |this| this.rounded_bl_sm())
++                this.when(rounding.top_left, |this| this.rounded_tl(px(5.)))
++                    .when(rounding.top_right, |this| this.rounded_tr(px(5.)))
++                    .when(rounding.bottom_right, |this| this.rounded_br(px(5.)))
++                    .when(rounding.bottom_left, |this| this.rounded_bl(px(5.)))
+             })
+             .gap(DynamicSpacing::Base04.rems(cx))
+             .map(|this| match self.size {
+--- a/crates/ui/src/components/button/icon_button.rs
++++ b/crates/ui/src/components/button/icon_button.rs
+@@ -20,6 +20,7 @@
+     shape: IconButtonShape,
+     icon: IconName,
+     icon_size: IconSize,
++    square_size: Option<Pixels>,
+     icon_color: Color,
+     hover_color: Option<Color>,
+     selected_icon: Option<IconName>,
+@@ -37,6 +38,7 @@
+             shape: IconButtonShape::Wide,
+             icon,
+             icon_size: IconSize::default(),
++            square_size: None,
+             icon_color: Color::Default,
+             hover_color: None,
+             selected_icon: None,
+@@ -82,6 +84,12 @@
+         self
+     }
+ 
++    pub fn square_size(mut self, side: Pixels) -> Self {
++        self.shape = IconButtonShape::Square;
++        self.square_size = Some(side);
++        self
++    }
++
+     pub fn icon_size(mut self, icon_size: IconSize) -> Self {
+         self.icon_size = icon_size;
+         self
+@@ -284,7 +292,7 @@
+         self.base
+             .map(|this| match self.shape {
+                 IconButtonShape::Square => {
+-                    let size = self.icon_size.square(window, cx);
++                    let size = self.square_size.unwrap_or_else(|| self.icon_size.square(window, cx));
+                     this.width(size).height(size.into())
+                 }
+                 IconButtonShape::Wide => this,
+--- a/crates/ui/src/components/context_menu.rs
++++ b/crates/ui/src/components/context_menu.rs
+@@ -2358,6 +2358,9 @@
+                 .font_family(ui_font_family.clone())
+                 .line_height(line_height)
+                 .elevation_2(cx)
++                .rounded(px(5.))
++                .border_1()
++                .border_color(cx.theme().colors().border)
+                 .w_full()
+                 .p_2()
+                 .overflow_hidden()
+@@ -2386,6 +2389,9 @@
+                 .font_family(ui_font_family.clone())
+                 .line_height(line_height)
+                 .elevation_2(cx)
++                .rounded(px(5.))
++                .border_1()
++                .border_color(cx.theme().colors().border)
+                 .flex()
+                 .flex_row()
+                 .flex_shrink_0()
+--- a/crates/ui/src/components/tooltip.rs
++++ b/crates/ui/src/components/tooltip.rs
+@@ -198,7 +198,7 @@
+                 this.child(
+                     div()
+                         .max_w_72()
+-                        .child(Label::new(meta).size(LabelSize::Small).color(Color::Muted)),
++                        .child(Label::new(meta).size(LabelSize::XSmall).color(Color::Muted)),
+                 )
+             })
+         })
+@@ -216,8 +216,11 @@
+     div().pl_2().pt_2p5().child(
+         v_flex()
+             .elevation_2(app)
++            .rounded(gpui::px(5.))
++            .border_1()
++            .border_color(app.theme().colors().border)
+             .font(ui_font)
+-            .text_ui(app)
++            .text_size(gpui::px(11.))
+             .text_color(app.theme().colors().text)
+             .py_1()
+             .px_2()
+--- a/crates/workspace/src/pane.rs
++++ b/crates/workspace/src/pane.rs
+@@ -2754,7 +2754,7 @@
+         self.change_tab_pin_state(ix, PinOperation::Pin, window, cx);
+     }
+ 
+-    fn unpin_tab_at(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
++    pub fn unpin_tab_at(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+         self.change_tab_pin_state(ix, PinOperation::Unpin, window, cx);
+     }
+ 
+--- a/crates/workspace/src/workspace.rs
++++ b/crates/workspace/src/workspace.rs
+@@ -9331,9 +9331,9 @@
+                 if let Some(frame) = cx.try_global::<EditorFrame>() {
+                     let joined = (frame.joined_title)(self, cx);
+                     let sidebar_open = self.dock_at_position(DockPosition::Left).read(cx).is_open();
+-                    region.pl(if sidebar_open { frame.gap } else { frame.inset })
++                    region.min_w_0().min_h_0().pl(if sidebar_open { frame.gap } else { frame.inset })
+                         .pr(frame.inset)
+-                        .when(self.panes.len() > 1, |region| region.pt(frame.inset))
++
+                         .when(!self.status_bar_visible(cx), |region| region.pb(frame.inset))
+                         .bg(cx.theme().colors().panel_background)
+                         .child(div().relative().size_full().overflow_hidden().child(content)

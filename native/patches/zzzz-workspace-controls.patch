@@ -1,0 +1,119 @@
+--- a/crates/encoding_selector/src/active_buffer_encoding.rs
++++ b/crates/encoding_selector/src/active_buffer_encoding.rs
+@@ -85,7 +85,7 @@
+             (false, "Reopen with Encoding")
+         };
+ 
+-        div().pl(gpui::px(2.)).child(
++        div().ml(workspace::StatusBar::item_spacing(cx)).child(
+             Button::new("change-encoding", text)
+                 .height(gpui::px(20.)).label_size(LabelSize::Small)
+                 .tab_index(0isize)
+--- a/crates/go_to_line/src/cursor_position.rs
++++ b/crates/go_to_line/src/cursor_position.rs
+@@ -222,7 +222,7 @@
+ 
+             let context = self.context.clone();
+ 
+-            el.child(
++            el.ml(workspace::StatusBar::item_spacing(cx)).child(
+                 Button::new("go-to-line-column", text)
+                     .height(gpui::px(20.)).label_size(LabelSize::Small)
+                     .tab_index(0isize)
+--- a/crates/language_selector/src/active_buffer_language.rs
++++ b/crates/language_selector/src/active_buffer_language.rs
+@@ -52,7 +52,7 @@
+                 "Unknown".to_string()
+             };
+ 
+-            el.pl(gpui::px(2.)).child(
++            el.ml(workspace::StatusBar::item_spacing(cx)).child(
+                 Button::new("change-language", active_language_text.clone())
+                     .height(gpui::px(20.)).label_size(LabelSize::Small)
+                     .tab_index(0isize)
+--- a/crates/line_ending_selector/src/line_ending_indicator.rs
++++ b/crates/line_ending_selector/src/line_ending_indicator.rs
+@@ -37,7 +37,7 @@
+         }
+ 
+         div().when_some(self.line_ending.as_ref(), |el, line_ending| {
+-            el.pl(gpui::px(2.)).child(
++            el.ml(workspace::StatusBar::item_spacing(cx)).child(
+                 Button::new("change-line-ending", line_ending.label())
+                     .height(gpui::px(20.)).label_size(LabelSize::Small)
+                     .tab_index(0isize)
+--- a/crates/workspace/src/dock.rs
++++ b/crates/workspace/src/dock.rs
+@@ -1588,7 +1588,11 @@
+         let has_buttons = !buttons.is_empty();
+ 
+         h_flex()
+-            .gap_1()
++            .gap(crate::StatusBar::item_spacing(cx))
++            .when(has_buttons, |group| {
++                let gap = crate::StatusBar::item_spacing(cx);
++                if dock_position == DockPosition::Left { group.mr(gap) } else { group.ml(gap) }
++            })
+             .when(
+                 has_buttons
+                     && (dock.position == DockPosition::Bottom
+--- a/crates/workspace/src/pane.rs
++++ b/crates/workspace/src/pane.rs
+@@ -4723,7 +4723,9 @@
+                             .invisible()
+                             .absolute()
+                             .bg(cx.theme().colors().drop_target_background)
+-                            .group_drag_over::<DraggedTab>("", |style| style.visible())
++                            .when(!cx.try_global::<crate::EditorFrame>().is_some_and(|frame| (frame.tab_strip_handles_drag)(window, cx)), |target| {
++                                target.group_drag_over::<DraggedTab>("", |style| style.visible())
++                            })
+                             .group_drag_over::<DraggedSelection>("", |style| style.visible())
+                             .when(accepts_external_paths, |div| {
+                                 div.group_drag_over::<ExternalPaths>("", |style| style.visible())
+--- a/crates/workspace/src/status_bar.rs
++++ b/crates/workspace/src/status_bar.rs
+@@ -188,13 +188,16 @@
+ }
+ 
+ impl StatusBar {
++    pub fn item_spacing(cx: &App) -> gpui::Pixels {
++        cx.try_global::<crate::EditorFrame>().map_or(gpui::px(4.), |frame| frame.gap)
++    }
++
+     fn render_left_tools(
+         &self,
+         sidebar: &SidebarStatus,
+         cx: &mut Context<Self>,
+     ) -> impl IntoElement {
+         h_flex()
+-            .gap(px(2.))
+             .min_w_0()
+             .overflow_x_hidden()
+             .when(
+@@ -213,7 +216,6 @@
+     ) -> impl IntoElement {
+         h_flex()
+             .flex_shrink_0()
+-            .when(!cx.has_global::<crate::EditorFrame>(), |bar| bar.gap_1())
+             .overflow_x_hidden()
+             .children(
+                 self.right_items
+--- a/crates/workspace/src/workspace.rs
++++ b/crates/workspace/src/workspace.rs
+@@ -122,7 +122,7 @@
+     bindable::{Bind, Column, StaticColumnCount},
+     statement::Statement,
+ };
+-use status_bar::StatusBar;
++pub use status_bar::StatusBar;
+ pub use status_bar::{HideStatusItem, StatusItemView, add_hide_button_entry};
+ use std::{
+     any::TypeId,
+@@ -1656,6 +1656,7 @@
+     pub radius: Pixels,
+     pub inset: Pixels,
+     pub corner_overlay: fn(Pixels) -> AnyElement,
++    pub tab_strip_handles_drag: fn(&Window, &App) -> bool,
+ }
+ 
+ impl gpui::Global for EditorFrame {}

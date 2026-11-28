@@ -1,0 +1,48 @@
+--- a/crates/workspace/src/pane.rs
++++ b/crates/workspace/src/pane.rs
+@@ -3184,7 +3184,7 @@
+                     ),
+             );
+ 
+-        self.tab_with_context_menu(cx.entity(), ix, tab.into_any_element(), None, cx)
++        self.tab_with_context_menu(cx.entity(), ix, tab.into_any_element(), None, None, cx)
+     }
+ 
+     /// Attach the same item commands to tabs drawn by a host's title bar or sidebar.
+@@ -3194,6 +3194,7 @@
+         ix: usize,
+         tab: AnyElement,
+         host_action: Option<(SharedString, Box<dyn Action>)>,
++        document_actions: Option<std::rc::Rc<dyn Fn(ContextMenu) -> ContextMenu>>,
+         cx: &App,
+     ) -> AnyElement {
+         let item = self.items[ix].as_ref();
+@@ -3215,7 +3216,8 @@
+         let is_pinned = self.is_tab_pinned(ix);
+ 
+         let pane = owner.downgrade();
+-        let menu_context = item.item_focus_handle(cx);
++        let menu_context = self.presentations.get(&item_id)
++            .map_or_else(|| item.item_focus_handle(cx), |view| view.item_focus_handle(cx));
+         let item_handle = item.boxed_clone();
+ 
+         right_click_menu(ix)
+@@ -3223,6 +3225,7 @@
+             .menu(move |window, cx| {
+                 let pane = pane.clone();
+                 let menu_context = menu_context.clone();
++                let document_actions = document_actions.clone();
+                 let mut extra_actions = item_handle.tab_extra_context_menu_actions(window, cx);
+                 if let Some((label, action)) = &host_action {
+                     extra_actions.push((label.clone(), action.boxed_clone()));
+@@ -3384,6 +3387,10 @@
+                                     }
+                                 }),
+                             );
++                        }
++
++                        if let Some(document_actions) = document_actions {
++                            menu = document_actions(menu.separator());
+                         }
+ 
+                         if let Some(entry) = single_entry_to_resolve {

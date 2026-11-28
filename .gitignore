@@ -21,13 +21,32 @@ _temp_backup/
 
 # Env files
 .env
-.env.local
+.env.*
+!.env.example
 
 # Webpack dev server artifacts
 *.cache
 
-# Local browser test artifacts
-/output/playwright/
+# Local build, installer and test output
+/output/
+/target/
+/native/target/
 
 # Development notes
 docs/
+AGENTS.md
+
+# Archived prototype build output
+/src-tauri/target/
+/src-tauri/gen/
+
+# Local project dashboard and agent files
+/.dashboard/
+/.agents/
+
+# Local window captures (published screenshots live in screenshots/)
+/*.png
+
+# Python caches
+__pycache__/
+*.pyc

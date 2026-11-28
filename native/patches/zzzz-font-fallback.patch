@@ -1,0 +1,79 @@
+--- a/crates/gpui_windows/src/direct_write.rs
++++ b/crates/gpui_windows/src/direct_write.rs
+@@ -212,7 +212,7 @@
+                         font,
+                         font_collection,
+                         &components.factory,
+-                        &this.system_font_collection,
++                        [&this.custom_font_collection, &this.system_font_collection],
+                         &components.system_ui_font_name,
+                     )
+                 })?;
+@@ -286,7 +286,7 @@
+     fn generate_font_fallbacks(
+         fallbacks: &FontFallbacks,
+         factory: &IDWriteFactory5,
+-        system_font_collection: &IDWriteFontCollection1,
++        fallback_collections: [&IDWriteFontCollection1; 2],
+     ) -> Result<Option<IDWriteFontFallback>> {
+         let fallback_list = fallbacks.fallback_list();
+         if fallback_list.is_empty() {
+@@ -294,25 +294,19 @@
+         }
+         unsafe {
+             let builder = factory.CreateFontFallbackBuilder()?;
+-            let font_set = &system_font_collection.GetFontSet()?;
+             let mut unicode_ranges = Vec::new();
+             for family_name in fallback_list {
+                 let family_name = HSTRING::from(family_name);
+-                let Some(fonts) = font_set
+-                    .GetMatchingFonts(
++                let Some((collection, font)) = fallback_collections.iter().find_map(|&collection| {
++                    let fonts = collection.GetFontSet().ok()?.GetMatchingFonts(
+                         &family_name,
+                         DWRITE_FONT_WEIGHT_NORMAL,
+                         DWRITE_FONT_STRETCH_NORMAL,
+                         DWRITE_FONT_STYLE_NORMAL,
+-                    )
+-                    .log_err()
+-                else {
+-                    continue;
+-                };
+-                let Ok(font_face) = fonts.GetFontFaceReference(0) else {
+-                    continue;
+-                };
+-                let font = font_face.CreateFontFace()?;
++                    ).ok()?;
++                    let face = fonts.GetFontFaceReference(0).ok()?.CreateFontFace().ok()?;
++                    Some((collection, face))
++                }) else { continue };
+                 let mut count = 0;
+                 font.GetUnicodeRanges(None, &mut count).ok();
+                 if count == 0 {
+@@ -329,7 +323,7 @@
+                 builder.AddMapping(
+                     &unicode_ranges,
+                     &[family_name.as_ptr()],
+-                    None,
++                    collection,
+                     None,
+                     None,
+                     1.0,
+@@ -360,7 +354,7 @@
+         }: &Font,
+         collection: &IDWriteFontCollection1,
+         factory: &IDWriteFactory5,
+-        system_font_collection: &IDWriteFontCollection1,
++        fallback_collections: [&IDWriteFontCollection1; 2],
+         system_ui_font_name: &SharedString,
+     ) -> Option<FontInfo> {
+         const SYSTEM_UI_FONT_NAME: &str = ".SystemUIFont";
+@@ -389,7 +383,7 @@
+                 let direct_write_features =
+                     unsafe { Self::generate_font_features(factory, features).log_err()? };
+                 let fallbacks = fallbacks.as_ref().and_then(|fallbacks| {
+-                    Self::generate_font_fallbacks(fallbacks, factory, system_font_collection)
++                    Self::generate_font_fallbacks(fallbacks, factory, fallback_collections)
+                         .log_err()
+                         .flatten()
+                 });

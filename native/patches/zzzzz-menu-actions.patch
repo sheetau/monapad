@@ -1,0 +1,264 @@
+--- a/crates/ui/src/components/context_menu.rs
++++ b/crates/ui/src/components/context_menu.rs
+@@ -1444,6 +1444,18 @@
+                         || menu.padded_submenu_bounds().as_ref().is_some_and(inside) {
+                         return;
+                     }
++                    // Hover callbacks for adjacent items may arrive in either order.
++                    // Resolve the destination from the pointer when the grace period ends.
++                    let next = menu.submenu_trigger_bounds.borrow().iter().find_map(|(ix, bounds)| {
++                        let ContextMenuItem::Submenu(submenu) = menu.items.get(*ix)? else {
++                            return None;
++                        };
++                        (inside(bounds) && !submenu.disabled).then(|| (*ix, submenu.builder.clone()))
++                    });
++                    if let Some((ix, builder)) = next {
++                        menu.show_submenu(ix, builder, SubmenuOpenTrigger::Pointer, window, cx);
++                        return;
++                    }
+                     let focused = open.entity.read(cx).focus_handle.contains_focused(window, cx);
+                     menu.close_submenu(true, cx);
+                     if focused {
+@@ -1475,7 +1487,24 @@
+         window: &mut Window,
+         cx: &mut Context<Self>,
+     ) {
++        if matches!(reason, SubmenuOpenTrigger::Pointer)
++            && matches!(&self.submenu_state, SubmenuState::Open(open) if open.item_index != item_index)
++        {
++            self.defer_submenu_close(window, cx);
++            return;
++        }
+         self.submenu_close_timer = None;
++        self.show_submenu(item_index, builder, reason, window, cx);
++    }
++
++    fn show_submenu(
++        &mut self,
++        item_index: usize,
++        builder: Rc<dyn Fn(ContextMenu, &mut Window, &mut Context<ContextMenu>) -> ContextMenu>,
++        reason: SubmenuOpenTrigger,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
+         // If the submenu is already open for this item, don't recreate it.
+         if matches!(
+             &self.submenu_state,
+@@ -1486,6 +1515,7 @@
+ 
+         let (submenu, dismiss_subscription) =
+             Self::create_submenu(builder, cx.weak_entity(), self.submenu_depth, window, cx);
++        submenu.update(cx, |menu, _| menu.action_context = self.action_context.clone());
+ 
+         self.submenu_bounds.set(None);
+         self.hover_target = HoverTarget::MainMenu;
+--- a/crates/editor/src/editor.rs
++++ b/crates/editor/src/editor.rs
+@@ -2443,7 +2443,7 @@
+             show_code_actions: None,
+             show_runnables: None,
+             show_bookmarks: None,
+-            show_breakpoints: None,
++            show_breakpoints: cx.has_global::<EditorDisplayOptions>().then_some(false),
+             show_diff_review_button: false,
+             show_wrap_guides: None,
+             show_indent_guides,
+@@ -4538,6 +4538,7 @@
+                 )
+             });
+ 
++        let notebook_controls = cx.has_global::<EditorDisplayOptions>();
+         let run_to_cursor = window.is_action_available(&RunToCursor, cx);
+ 
+         let toggle_state_entry: Option<(&str, Box<dyn Action>)> =
+@@ -4598,48 +4599,67 @@
+                     )
+                     .separator()
+                 })
+-                .when_some(toggle_state_entry, |this, (msg, action)| {
+-                    this.entry(msg, Some(action), {
+-                        let weak_editor = weak_editor.clone();
+-                        let breakpoint = breakpoint.clone();
+-                        move |_window, cx| {
+-                            weak_editor
+-                                .update(cx, |this, cx| {
+-                                    this.edit_breakpoint_at_anchor(
+-                                        anchor,
+-                                        breakpoint.as_ref().clone(),
+-                                        BreakpointEditAction::InvertState,
+-                                        cx,
+-                                    );
+-                                })
+-                                .log_err();
+-                        }
++                .when(!notebook_controls, |menu| {
++                    menu.when_some(toggle_state_entry, |this, (msg, action)| {
++                        this.entry(msg, Some(action), {
++                            let weak_editor = weak_editor.clone();
++                            let breakpoint = breakpoint.clone();
++                            move |_window, cx| {
++                                weak_editor
++                                    .update(cx, |this, cx| {
++                                        this.edit_breakpoint_at_anchor(
++                                            anchor,
++                                            breakpoint.as_ref().clone(),
++                                            BreakpointEditAction::InvertState,
++                                            cx,
++                                        );
++                                    })
++                                    .log_err();
++                            }
++                        })
+                     })
+-                })
+-                .entry(
+-                    set_breakpoint_msg,
+-                    Some(crate::actions::ToggleBreakpoint.boxed_clone()),
+-                    {
+-                        let weak_editor = weak_editor.clone();
+-                        let breakpoint = breakpoint.clone();
+-                        move |_window, cx| {
+-                            weak_editor
+-                                .update(cx, |this, cx| {
+-                                    this.edit_breakpoint_at_anchor(
+-                                        anchor,
+-                                        breakpoint.as_ref().clone(),
+-                                        BreakpointEditAction::Toggle,
+-                                        cx,
+-                                    );
+-                                })
+-                                .log_err();
+-                        }
+-                    },
+-                )
+-                .entry(
+-                    log_breakpoint_msg,
+-                    Some(crate::actions::EditLogBreakpoint.boxed_clone()),
+-                    {
++                    .entry(
++                        set_breakpoint_msg,
++                        Some(crate::actions::ToggleBreakpoint.boxed_clone()),
++                        {
++                            let weak_editor = weak_editor.clone();
++                            let breakpoint = breakpoint.clone();
++                            move |_window, cx| {
++                                weak_editor
++                                    .update(cx, |this, cx| {
++                                        this.edit_breakpoint_at_anchor(
++                                            anchor,
++                                            breakpoint.as_ref().clone(),
++                                            BreakpointEditAction::Toggle,
++                                            cx,
++                                        );
++                                    })
++                                    .log_err();
++                            }
++                        },
++                    )
++                    .entry(
++                        log_breakpoint_msg,
++                        Some(crate::actions::EditLogBreakpoint.boxed_clone()),
++                        {
++                            let breakpoint = breakpoint.clone();
++                            let weak_editor = weak_editor.clone();
++                            move |window, cx| {
++                                weak_editor
++                                    .update(cx, |this, cx| {
++                                        this.add_edit_breakpoint_block(
++                                            anchor,
++                                            breakpoint.as_ref(),
++                                            BreakpointPromptEditAction::Log,
++                                            window,
++                                            cx,
++                                        );
++                                    })
++                                    .log_err();
++                            }
++                        },
++                    )
++                    .entry(condition_breakpoint_msg, None, {
+                         let breakpoint = breakpoint.clone();
+                         let weak_editor = weak_editor.clone();
+                         move |window, cx| {
+@@ -4648,50 +4668,33 @@
+                                     this.add_edit_breakpoint_block(
+                                         anchor,
+                                         breakpoint.as_ref(),
+-                                        BreakpointPromptEditAction::Log,
++                                        BreakpointPromptEditAction::Condition,
+                                         window,
+                                         cx,
+                                     );
+                                 })
+                                 .log_err();
+                         }
+-                    },
+-                )
+-                .entry(condition_breakpoint_msg, None, {
+-                    let breakpoint = breakpoint.clone();
+-                    let weak_editor = weak_editor.clone();
+-                    move |window, cx| {
+-                        weak_editor
+-                            .update(cx, |this, cx| {
+-                                this.add_edit_breakpoint_block(
+-                                    anchor,
+-                                    breakpoint.as_ref(),
+-                                    BreakpointPromptEditAction::Condition,
+-                                    window,
+-                                    cx,
+-                                );
+-                            })
+-                            .log_err();
+-                    }
++                    })
++                    .entry(hit_condition_breakpoint_msg, None, {
++                        let breakpoint = breakpoint.clone();
++                        let weak_editor = weak_editor.clone();
++                        move |window, cx| {
++                            weak_editor
++                                .update(cx, |this, cx| {
++                                    this.add_edit_breakpoint_block(
++                                        anchor,
++                                        breakpoint.as_ref(),
++                                        BreakpointPromptEditAction::HitCondition,
++                                        window,
++                                        cx,
++                                    );
++                                })
++                                .log_err();
++                        }
++                    })
++                    .separator()
+                 })
+-                .entry(hit_condition_breakpoint_msg, None, {
+-                    let breakpoint = breakpoint.clone();
+-                    let weak_editor = weak_editor.clone();
+-                    move |window, cx| {
+-                        weak_editor
+-                            .update(cx, |this, cx| {
+-                                this.add_edit_breakpoint_block(
+-                                    anchor,
+-                                    breakpoint.as_ref(),
+-                                    BreakpointPromptEditAction::HitCondition,
+-                                    window,
+-                                    cx,
+-                                );
+-                            })
+-                            .log_err();
+-                    }
+-                })
+-                .separator()
+                 .entry(git_blame_msg, Some(Blame.boxed_clone()), {
+                     let weak_editor = weak_editor.clone();
+                     move |window, cx| {
+--- a/crates/picker/src/footer.rs
++++ b/crates/picker/src/footer.rs
+@@ -203,7 +203,7 @@
+                         KeyBinding::for_action_in(&ToggleActionsMenu, &focus_handle, cx)
+                             .size(rems_from_px(12_f32)),
+                     )
+-                    .selected_style(ui::ButtonStyle::Tinted(ui::TintColor::Accent)),
++                    .selected_style(ui::ButtonStyle::Filled),
+             )
+             .menu(move |window, cx| {
+                 let actions = Rc::clone(&actions);

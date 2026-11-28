@@ -1,0 +1,2 @@
+# Apply Zed patches against the original Git blobs on all platforms.
+native/patches/*.patch text eol=lf
