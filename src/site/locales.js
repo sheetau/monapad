@@ -8,13 +8,11 @@ export const locales = {
     title: "Monapad - The Text Editor That Thinks Like a Code Editor",
     shortTitle: "Monapad - The Text Editor That Thinks Like a Code Editor",
     description:
-      "Monapad brings code editor-level efficiency to everyday writing, powered by the same engine as VS Code and a language designed for structured text.",
+      "Monapad is a lightweight Windows text editor for everyday writing, built with Rust and GPUI. It pairs code-editor tools with a simple notation for headings, lists, and asides in plain text.",
     keywords: ["Monapad", "text editor", "code editor", "notes app"],
+    previewAlt:
+      "Monapad logo above the Studio Journal document in the Onyx theme",
     alternateName: [],
-    customThemes: {
-      title: "Make it yours",
-      description: "Bring your own CSS theme, load VS Code themes, or build one from scratch. Monapad looks the way you want it to.",
-    },
     replacements: [],
   },
   ja: {
@@ -24,18 +22,21 @@ export const locales = {
     title: "Monapad - コードエディタのように思考するテキストエディタ",
     shortTitle: "Monapad - コードエディタのように思考するテキストエディタ",
     description:
-      "Monapadは、VS Codeと同じエディタエンジンと、構造化された文章のための記法で、日常の執筆にコードエディタ級の操作性をもたらします。",
-    keywords: ["Monapad", "モナパッド", "テキストエディタ", "コードエディタ", "ノートアプリ"],
+      "Monapadは、日々の執筆に向けてRustとGPUIで開発したWindows用の軽量テキストエディタです。コードエディタの編集機能を使いながら、文章向けの独自記法で見出しや箇条書き、補足を書き分けられます。",
+    keywords: [
+      "Monapad",
+      "モナパッド",
+      "テキストエディタ",
+      "コードエディタ",
+      "ノートアプリ",
+    ],
+    previewAlt: "Monapadのロゴと、OnyxテーマでStudio Journalを開いた編集画面",
     alternateName: ["モナパッド"],
-    customThemes: {
-      title: "あなただけのスタイルに",
-      description: "CSSでテーマを持ち込むことも、VS Codeのテーマを読み込むことも、ゼロから作ることもできます。Monapadを好みの見た目にカスタマイズできます。",
-    },
     replacements: [
       ["Download", "ダウンロード"],
       [
         "Built to give you absolute control over your words, Monapad is the ultimate text editor.",
-        "言葉を思いどおりに扱うために設計された、Monapadは究極のテキストエディタです。",
+        "Monapadは、言葉を思いどおりに扱うために設計された究極のテキストエディタです。",
       ],
       ["Download for Windows", "Windows版をダウンロード"],
       ["Language designed for text", "文章のための記法"],
@@ -43,19 +44,23 @@ export const locales = {
         "Structured highlighting and heading-level folding give your writing shape. Navigate, scan, and manage long documents the way developers manage code.",
         "構造化されたハイライトと見出し単位の折りたたみで、文章に輪郭を与えます。開発者がコードを扱うように、長い文書を移動し、見渡し、管理できます。",
       ],
+      [
+        "Notes sidebar beside an open note",
+        "ノート一覧と開いているノートの編集画面",
+      ],
       ["Your notes, always there", "ノートはいつもそこに"],
       [
         "Zero-file management. Pure writing. Everything saves itself, stays organized, and is ready the moment you need it.",
         "ファイル管理は不要。書くことだけに集中できます。すべては自動で保存され、整理され、必要な瞬間にすぐ開けます。",
       ],
-      ["Keep both in view", "ふたつの文書を1画面で"],
+      ["Arrange your workspace", "文書を好きな配置で開く"],
       [
-        "Keep your reference beside your draft. Split View lets you edit side by side or top and bottom, with a draggable divider to give each pane the space it needs.",
-        "Split Viewなら、画面を左右や上下に分割して複数のファイルを同時に表示・編集ができます。境界をドラッグすれば、表示幅も調整できます。",
+        "Drag a tab to any edge of a pane to split it. Combine horizontal and vertical splits and resize each pane. Move tabs between windows, or drag one outside to open a new window.",
+        "タブをペインの上下左右の端にドラッグして、縦横の分割を自由に組み合わせられます。境界を動かせば各ペインの広さも調整できます。タブはウィンドウ間で移動でき、外にドラッグすると独立したウィンドウで開きます。",
       ],
       [
-        "Split View showing Commonplace Notes and Studio Journal side by side",
-        "Split ViewでCommonplace NotesとStudio Journalを左右に並べて表示",
+        "Three documents in Split View, with one pane on the left and two stacked on the right",
+        "左に1文書、右に上下2文書を並べた3分割の編集画面",
       ],
       ["See exactly what changed", "変更がひと目でわかる"],
       [
@@ -66,28 +71,25 @@ export const locales = {
         "Diff View highlighting removed lines in red and added lines in green",
         "Diff Viewで削除した行を赤、追加した行を緑で強調表示",
       ],
-      ["Every shortcut developers use", "開発者が使うショートカットをそのまま"],
+      ["The precision of a code editor", "開発者級の精度をもたらします"],
       [
-        "Powered by the same Monaco Editor used in VSCode, Monapad brings the powerful shortcut ecosystem and precise editing features directly to your writing workflow.",
-        "VS Codeでも使われているMonaco Editorを搭載。強力なショートカット体系と精密な編集機能を、文章作成のワークフローへそのまま届けます。",
+        "Built on Zed’s editor, Monapad brings the powerful shortcut ecosystem and precise editing features directly to your writing workflow.",
+        "Zedのエディタを基盤に構築。プログラミングに使われる強力なショートカット体系と精密な編集機能を、文章作成のワークフローへそのまま届けます。",
       ],
-      ["See all shortcuts", "すべてのショートカットを見る"],
+      [">Run<", ">実行<"],
+      [
+        "Type the name of a command to run.",
+        "実行するコマンド名を入力します。",
+      ],
+      ["View common shortcuts", "主なショートカットを見る"],
       ["Find and Replace", "検索と置換"],
       ["Multi Cursor", "マルチカーソル"],
+      ["Go to Symbol in Editor...", "エディターでシンボルに移動..."],
       ["Go to Heading", "見出しに移動"],
-      ["One click to your phone", "ワンクリックでスマホへ"],
-      [
-        "Monapad sharing dialog with a QR code and a local sharing link",
-        "QRコードとローカル共有リンクを表示したMonapadの共有ダイアログ",
-      ],
-      [
-        "Generate a QR code over your local network and scan to send any text to your phone instantly. No cloud account required.",
-        "ローカルネットワーク上でQRコードを生成し、スマホで読み取るだけでテキストを即座に送れます。クラウドアカウントは不要です。",
-      ],
       ["Focus in the dark", "暗い環境でも集中"],
       [
-        "Three dark themes ship by default. Clarity and comfort, from the first word to the last.",
-        "3つのダークテーマを標準搭載。最初の一語から最後の一行まで、読みやすく快適に書けます。",
+        "Choose from five built-in dark themes, or customize the colors to suit your writing space.",
+        "5種類のダークテーマから選べます。配色は好みに合わせてカスタマイズできます。",
       ],
       ["Learn about custom themes", "カスタムテーマについて見る"],
       ["Try Monapad now.", "Monapadを今すぐ試す。"],

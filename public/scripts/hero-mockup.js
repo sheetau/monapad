@@ -1,3 +1,5 @@
+import { renderEditor, setActiveLines, updateFoldVisibility } from "./editor-surface.js";
+
 (() => {
   const editorConfig = {
     source: `# Studio Journal
@@ -38,166 +40,6 @@ Most revisions involved removing unnecessary layers rather than adding new mater
       cycleGap: 1700,
     },
   };
-
-  const svgNs = "http://www.w3.org/2000/svg";
-  const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const selectionTextSet = new Set(editorConfig.selectionText);
-  const tokenPattern = new RegExp(
-    `https?:\\/\\/[^\\s,]+|${editorConfig.selectionText.map(escapeRegExp).join("|")}`,
-    "g",
-  );
-
-  function createFoldIcon() {
-    const svg = document.createElementNS(svgNs, "svg");
-    const path = document.createElementNS(svgNs, "path");
-
-    svg.setAttribute("viewBox", "0 0 8 13");
-    svg.setAttribute("fill", "none");
-    svg.setAttribute("aria-hidden", "true");
-    path.setAttribute("d", "M1 12 7 6.5 1 1");
-    path.setAttribute("stroke", "currentColor");
-    path.setAttribute("stroke-width", "1.5");
-    path.setAttribute("stroke-linecap", "round");
-    path.setAttribute("stroke-linejoin", "round");
-    svg.append(path);
-
-    return svg;
-  }
-
-  function appendTextSegment(target, text, className = "") {
-    if (!text) return;
-    if (!className) {
-      target.append(text);
-      return;
-    }
-
-    const span = document.createElement("span");
-    span.className = className;
-    span.textContent = text;
-    target.append(span);
-  }
-
-  function appendSelectionTarget(target, text, lineNumber, column) {
-    const selection = document.createElement("span");
-    const chars = [...text].map((char) => {
-      const charSpan = document.createElement("span");
-      charSpan.className = "editor-selection-char";
-      charSpan.textContent = char;
-      return charSpan;
-    });
-
-    selection.className = "editor-selection-target";
-    selection.dataset.selectionText = text;
-    selection.dataset.editorLine = String(lineNumber);
-    selection.dataset.editorColumn = String(column);
-    selection.append(...chars);
-    target.append(selection);
-    return { element: selection, chars };
-  }
-
-  function appendEditorText(target, line, state, columnOffset = 0) {
-    const listMatch = line.text.match(/^(\d+\.)\s(.+)/);
-    if (listMatch) {
-      appendTextSegment(target, listMatch[1], "editor-list-marker");
-      target.append(" ");
-      appendEditorText(target, { ...line, text: listMatch[2] }, state, listMatch[1].length + 1);
-      return;
-    }
-
-    let cursor = 0;
-    line.text.replace(tokenPattern, (match, offset) => {
-      appendTextSegment(target, line.text.slice(cursor, offset));
-      if (selectionTextSet.has(match)) {
-        const selection = appendSelectionTarget(target, match, line.number, columnOffset + offset + 1);
-        state.selectionTargets.push({ ...selection, line });
-      } else {
-        appendTextSegment(target, match, "editor-link");
-      }
-      cursor = offset + match.length;
-      return match;
-    });
-    appendTextSegment(target, line.text.slice(cursor));
-  }
-
-  function appendAnimatedHeading(target, line) {
-    const prefix = document.createElement("span");
-    const text = document.createElement("span");
-
-    prefix.className = "editor-heading-prefix";
-    text.className = "editor-heading-text";
-    target.append(prefix, text);
-    line.headingAnimation = {
-      prefix,
-      text,
-      value: line.text.replace(/^#+\s*/, ""),
-    };
-    line.caretTarget = text;
-  }
-
-  function getLineMeta(text) {
-    const headingMatch = text.match(/^(#{1,6})\s/);
-    if (headingMatch) {
-      return {
-        headingLevel: headingMatch[1].length,
-        textClass: headingMatch[1].length === 1 ? "editor-h1" : "editor-h2",
-      };
-    }
-    if (text.startsWith("-# ")) return { textClass: "editor-muted" };
-    if (text.startsWith("> ")) return { textClass: "editor-quote" };
-    return {};
-  }
-
-  function createLines() {
-    const rawLines = [
-      ...Array.from({ length: editorConfig.padding.before }, () => ({ text: "", padding: "before" })),
-      ...editorConfig.source.split("\n").map((text) => ({ text })),
-      ...Array.from({ length: editorConfig.padding.after }, () => ({ text: "", padding: "after" })),
-    ];
-    const lines = rawLines.map((line, index) => ({
-      index,
-      number: index + 1,
-      ...line,
-      ...getLineMeta(line.text),
-    }));
-
-    lines.forEach((line, index) => {
-      if (!line.headingLevel) return;
-
-      const nextHeadingIndex = lines.findIndex(
-        (candidate, candidateIndex) =>
-          candidateIndex > index && candidate.headingLevel && candidate.headingLevel <= line.headingLevel,
-      );
-      let endIndex = nextHeadingIndex === -1 ? lines.length - 1 : nextHeadingIndex - 1;
-      while (endIndex > index && !lines[endIndex].text.trim()) endIndex -= 1;
-      line.foldRange = { start: index + 1, end: endIndex };
-    });
-
-    return lines;
-  }
-
-  function renderMinimap(lines) {
-    const minimap = document.createElement("div");
-    minimap.className = "editor-minimap";
-    minimap.setAttribute("aria-hidden", "true");
-
-    minimap.append(
-      ...lines.map((line) => {
-        const previewLine = document.createElement("div");
-        const textLength = line.text.trim().length;
-        const width = textLength ? Math.min(100, Math.max(14, textLength * 1.2)) : 0;
-
-        previewLine.className = "editor-minimap-line";
-        previewLine.style.width = `${width}%`;
-        previewLine.classList.toggle("is-empty", !textLength);
-        previewLine.classList.toggle("is-h1", line.headingLevel === 1);
-        previewLine.classList.toggle("is-h2", line.headingLevel > 1);
-        previewLine.classList.toggle("is-muted", line.textClass === "editor-muted");
-        return previewLine;
-      }),
-    );
-
-    return minimap;
-  }
 
   function createCaret(editorCode) {
     const caret = document.createElement("span");
@@ -246,93 +88,17 @@ Most revisions involved removing unnecessary layers rather than adding new mater
     return rect.width || rect.height ? rect : line.contentRow.getBoundingClientRect();
   }
 
-  function renderEditor(container) {
-    const lines = createLines();
-    const state = {
-      lines,
-      selectionTargets: [],
-      gutterRows: [],
-      contentRows: [],
+  function initEditorMockup() {
+    const editorCode = document.querySelector("[data-editor-code]");
+    if (!editorCode) return;
+
+    const state = Object.assign(renderEditor(editorCode, { ...editorConfig, interactive: true, animateTitle: true }), {
       manualFoldLineIndexes: new Set(),
       foldAnimationStopped: false,
       headingAnimationDone: false,
       resizeFrame: 0,
       caretSyncFrame: 0,
-    };
-    const gutterColumn = document.createElement("div");
-    const contentColumn = document.createElement("div");
-
-    gutterColumn.className = "editor-gutter";
-    contentColumn.className = "editor-content";
-
-    lines.forEach((line) => {
-      const gutterRow = document.createElement("div");
-      const contentRow = document.createElement("div");
-      const lineNumber = document.createElement("span");
-      const foldSlot = document.createElement("span");
-
-      gutterRow.className = "editor-gutter-line";
-      contentRow.className = `editor-content-line editor-text${line.textClass ? ` ${line.textClass}` : ""}`;
-      if (line.headingLevel === 1) contentRow.classList.remove("editor-h1");
-      gutterRow.dataset.editorLine = String(line.number);
-      contentRow.dataset.editorLine = String(line.number);
-      contentRow.dataset.editorText = line.text;
-      if (line.padding) {
-        gutterRow.dataset.editorPadding = line.padding;
-        contentRow.dataset.editorPadding = line.padding;
-      }
-      if (!line.text.trim()) {
-        gutterRow.dataset.editorEmpty = "true";
-        contentRow.dataset.editorEmpty = "true";
-      }
-
-      lineNumber.className = "editor-line-number";
-      lineNumber.textContent = String(line.number);
-      foldSlot.className = "editor-fold-slot";
-      line.gutterRow = gutterRow;
-      line.contentRow = contentRow;
-
-      if (line.headingLevel) {
-        const button = document.createElement("button");
-        gutterRow.dataset.editorHeading = String(line.headingLevel);
-        contentRow.dataset.editorHeading = String(line.headingLevel);
-        button.className = "editor-fold-button";
-        button.type = "button";
-        button.setAttribute("aria-label", `Fold ${line.text.replace(/^#+\s*/, "")}`);
-        button.setAttribute("aria-expanded", "true");
-        button.append(createFoldIcon());
-        foldSlot.append(button);
-        line.foldButton = button;
-        if (line.headingLevel === 1) {
-          button.disabled = true;
-          gutterRow.classList.add("is-fold-disabled");
-        }
-      }
-
-      if (line.headingLevel === 1) {
-        appendAnimatedHeading(contentRow, line);
-      } else {
-        appendEditorText(contentRow, line, state);
-      }
-      gutterRow.append(lineNumber, foldSlot);
-      gutterColumn.append(gutterRow);
-      contentColumn.append(contentRow);
-      state.gutterRows.push(gutterRow);
-      state.contentRows.push(contentRow);
     });
-
-    container.replaceChildren(gutterColumn, contentColumn);
-    container.closest(".editor-canvas")?.querySelector(".editor-minimap")?.remove();
-    container.closest(".editor-canvas")?.append(renderMinimap(lines));
-    state.gutter = gutterColumn;
-    return state;
-  }
-
-  function initEditorMockup() {
-    const editorCode = document.querySelector("[data-editor-code]");
-    if (!editorCode) return;
-
-    const state = renderEditor(editorCode);
     const scroller = editorCode.closest(".editor-canvas-scroller");
     const scrollbar = document.createElement("div");
     const thumb = document.createElement("div");
@@ -381,7 +147,9 @@ Most revisions involved removing unnecessary layers rather than adding new mater
     const carets = state.selectionTargets.map(() => createCaret(editorCode));
     const caretAnchors = new Map();
     const timing = editorConfig.timing;
-    const positionStatus = document.querySelector("[data-editor-position-status]");
+    const tabTitle = editorCode.closest(".editor-mockup").querySelector("[data-editor-tab-title]");
+    const japanese = document.documentElement.lang === "ja";
+    const positionStatus = editorCode.closest(".editor-mockup").querySelector("[data-editor-position-status]");
     const h2Lines = state.lines.filter((line) => line.headingLevel === 2).slice(-2);
 
     window.monapadHeroEditor = state;
@@ -462,11 +230,13 @@ Most revisions involved removing unnecessary layers rather than adding new mater
       syncCaretBlinking();
     };
     const hideCaret = (caret) => caret.classList.remove("is-visible");
+    const syncActiveLines = () => setActiveLines(state, Array.from(caretAnchors.values(), anchor => anchor.line));
     const hideUnusedCarets = (startIndex = 1) => {
       carets.slice(startIndex).forEach((caret) => {
         hideCaret(caret);
         caretAnchors.delete(caret);
       });
+      syncActiveLines();
     };
     const moveAnchoredCaret = (caret, anchor) => {
       if (anchor.line?.contentRow.classList.contains("is-hidden")) {
@@ -479,7 +249,9 @@ Most revisions involved removing unnecessary layers rather than adding new mater
       const caret = carets[index];
       if (!caret) return;
 
+      const changedLine = caretAnchors.get(caret)?.line !== anchor.line;
       caretAnchors.set(caret, anchor);
+      if (changedLine) syncActiveLines();
       moveAnchoredCaret(caret, anchor);
     };
     const syncCarets = () => caretAnchors.forEach((anchor, caret) => moveAnchoredCaret(caret, anchor));
@@ -491,23 +263,27 @@ Most revisions involved removing unnecessary layers rather than adding new mater
         getRect: () => getTextEndRect(headingLine),
       });
     };
-    const setStatus = (selectionState = null) => {
+    const syncHeadingChrome = () => {
+      const title = headingLine.contentRow.textContent;
+      if (tabTitle) tabTitle.textContent = title || (japanese ? "無題" : "Untitled");
+      if (positionStatus) positionStatus.textContent = `${headingLine.number}:${title.length + 1}`;
+    };
+    const setSelectionStatus = (activeTarget, count, selected, total) => {
       if (!positionStatus) return;
-      if (selectionState?.count > 1) {
-        positionStatus.textContent = `${selectionState.count} selections (${selectionState.selected} selected)`;
-        return;
+      const column = Number(activeTarget.element.dataset.editorColumn) + selected;
+      const counts = [];
+      if (count > 1) {
+        counts.push(japanese ? `${count} 個の選択範囲` : `${count} selections`);
+        counts.push(japanese ? `${count} 行` : `${count} lines`);
       }
-      if (selectionState?.count === 1) {
-        positionStatus.textContent = `Ln ${selectionState.line}, Col ${selectionState.column} (${selectionState.selected} selected)`;
-        return;
-      }
-      positionStatus.textContent = `Ln ${headingLine?.number ?? 2}, Col ${(headingLine?.text.length ?? 16) + 1}`;
+      counts.push(japanese ? `${total} 文字` : `${total} character${total === 1 ? "" : "s"}`);
+      positionStatus.textContent = `${activeTarget.line.number}:${column} (${counts.join(", ")})`;
     };
     const clearSelections = () =>
       state.selectionTargets.forEach((target) => target.chars.forEach((char) => char.classList.remove("is-selected")));
     const resetSelectionAnimation = () => {
       clearSelections();
-      setStatus();
+      syncHeadingChrome();
       resetCaretsToHeading();
       setCaretsBlinking(true);
     };
@@ -519,11 +295,12 @@ Most revisions involved removing unnecessary layers rather than adding new mater
       headingAnimation.text.textContent = "";
       headingLine.contentRow.classList.remove("editor-h1");
       resetCaretsToHeading();
-      setStatus();
+      syncHeadingChrome();
       setCaretsBlinking(false);
 
       for (const char of headingAnimation.value) {
         headingAnimation.text.textContent += char;
+        syncHeadingChrome();
         syncCarets();
         await wait(timing.headingChar);
       }
@@ -531,6 +308,7 @@ Most revisions involved removing unnecessary layers rather than adding new mater
       setCaretsBlinking(true, true);
       await wait(timing.selectionGap);
       headingAnimation.prefix.textContent = "# ";
+      syncHeadingChrome();
       headingLine.contentRow.classList.add("editor-h1");
       headingLine.gutterRow.classList.remove("is-fold-disabled");
       if (headingLine.foldButton) headingLine.foldButton.disabled = false;
@@ -538,51 +316,18 @@ Most revisions involved removing unnecessary layers rather than adding new mater
       syncCarets();
       scheduleLayoutSync();
     };
-    const getSelectionState = (activeTarget = null) => {
-      const selectedTargets = state.selectionTargets.filter((target) => target.element.querySelector(".is-selected"));
-      if (selectedTargets.length === 1) {
-        const target = activeTarget ?? selectedTargets[0];
-        const selected = target.chars.filter((char) => char.classList.contains("is-selected")).length;
-        return {
-          count: 1,
-          selected,
-          line: Number(target.element.dataset.editorLine),
-          column: Number(target.element.dataset.editorColumn) + selected,
-        };
-      }
-      return {
-        count: selectedTargets.length,
-        selected: selectedTargets.reduce(
-          (total, target) => total + target.chars.filter((char) => char.classList.contains("is-selected")).length,
-          0,
-        ),
-      };
-    };
-    const updateFoldVisibility = () => {
-      const hiddenLineIndexes = new Set();
-
-      state.lines.forEach((line) => {
-        if (!line.foldRange || !line.contentRow.classList.contains("is-folded")) return;
-        for (let index = line.foldRange.start; index <= line.foldRange.end; index += 1) hiddenLineIndexes.add(index);
-      });
-      state.lines.forEach((line) => {
-        const shouldHide = hiddenLineIndexes.has(line.index);
-        line.gutterRow.classList.toggle("is-hidden", shouldHide);
-        line.contentRow.classList.toggle("is-hidden", shouldHide);
-      });
-    };
     const toggleFoldLine = (line, shouldFold) => {
       line.gutterRow.classList.toggle("is-folded", shouldFold);
       line.contentRow.classList.toggle("is-folded", shouldFold);
       line.foldButton?.setAttribute("aria-expanded", String(!shouldFold));
-      updateFoldVisibility();
+      updateFoldVisibility(state.lines);
       scheduleLayoutSync();
       syncCarets();
     };
     const isAllFoldsOpen = () => state.lines.every((line) => !line.contentRow.classList.contains("is-folded"));
 
     state.toggleFoldLine = toggleFoldLine;
-    state.updateFoldVisibility = updateFoldVisibility;
+    state.updateFoldVisibility = () => updateFoldVisibility(state.lines);
     state.syncGutterHeights = scheduleLayoutSync;
     state.syncCaretFoldVisibility = scheduleCaretSync;
 
@@ -670,6 +415,7 @@ Most revisions involved removing unnecessary layers rather than adding new mater
       await wait(timing.initialHold);
 
       while (true) {
+        let totalSelected = 0;
         for (const [targetIndex, target] of state.selectionTargets.entries()) {
           hideUnusedCarets(targetIndex + 1);
           setCaretsBlinking(false);
@@ -679,14 +425,15 @@ Most revisions involved removing unnecessary layers rather than adding new mater
             getRect: () => target.chars[0].getBoundingClientRect(),
           });
 
-          for (const char of target.chars) {
+          for (const [index, char] of target.chars.entries()) {
             char.classList.add("is-selected");
             setCaretAnchor(targetIndex, {
               align: "end",
               line: target.line,
               getRect: () => char.getBoundingClientRect(),
             });
-            setStatus(getSelectionState(target));
+            totalSelected += 1;
+            setSelectionStatus(target, targetIndex + 1, index + 1, totalSelected);
             await wait(timing.selectChar);
           }
 

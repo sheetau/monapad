@@ -1,0 +1,38 @@
+<div class="editor-titlebar" aria-hidden="true">
+  <span class="editor-menu-button">
+    <svg viewBox="0 0 16 8"><path d="M1 1h14M1 7h7" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+  </span>
+  <div class="editor-tab">
+    <span data-editor-tab-title>{{tabTitle}}</span>
+    <span class="editor-dirty-dot"></span>
+  </div>
+  <svg class="editor-add-tab" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="currentColor" /></svg>
+  <div class="editor-window-controls">
+    <svg viewBox="0 0 12 12"><path d="M1 6h10" /></svg>
+    <svg viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" rx=".5" /></svg>
+    <svg viewBox="0 0 12 12"><path d="m1.5 1.5 9 9m0-9-9 9" /></svg>
+  </div>
+</div>
+<div class="editor-canvas" aria-label="Monapad editor content">
+  <div class="editor-canvas-scroller">
+    <div class="editor-code" {{mount}}></div>
+  </div>
+</div>
+<div class="editor-statusbar">
+  <div class="editor-status-left" aria-hidden="true">
+    <svg class="editor-sidebar-icon" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="2" /><path d="M7 2v12" /></svg>
+    <svg viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="4" /><path d="m9.5 9.5 4 4" /></svg>
+    <svg viewBox="0 0 16 16"><path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5Z" /><circle cx="8" cy="8" r="2" /></svg>
+    <svg viewBox="0 0 16 16"><path d="M5 2q3 0 3 2 0-2 3-2M8 4v8m-3 2q3 0 3-2 0 2 3 2" /></svg>
+    <svg viewBox="0 0 16 16"><path d="M8 10V2m-3 3 3-3 3 3M3 8v5h10V8" /></svg>
+    <svg class="editor-diff-icon" viewBox="0 0 16 16"><path d="M8 3v8M4 7h8M4 13h8" /></svg>
+    <span class="editor-dirty-dot"></span>
+    <svg class="editor-backup-icon" viewBox="0 0 16 16"><path d="M3 6v7h10V6M1.5 3h13v3h-13zM6.5 8h3" /></svg>
+  </div>
+  <div class="editor-status-right">
+    <span data-editor-position-status>{{position}}</span>
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 2h4v4m0-4-5 5M6 14H2v-4m0 4 5-5" /></svg>
+    <span class="editor-zoom">100%</span>
+    <span>Monapad</span>
+  </div>
+</div>

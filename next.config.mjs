@@ -5,7 +5,7 @@ const nextConfig = {
   trailingSlash: true,
   webpack(config) {
     config.module.rules.push({
-      test: /src[\\/]site[\\/]template\.html$/,
+      test: /src[\\/]site[\\/][^\\/]+\.html$/,
       type: "asset/source",
     });
 

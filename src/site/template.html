@@ -1,15 +1,9 @@
 <header class="flex">
+  {{headerBlur}}
+  <div class="header-glass" aria-hidden="true" style="filter: url(#header-blur)"></div>
   <div class="header-wrapper w-full flex items-center">
     <div class="logo flex items-center select-none" onclick="location.reload()">
-      <svg viewBox="0 0 22.91 22.91" fill="none" aria-hidden="true">
-        <path
-          d="M7.37 15.54 21.41 1.5v19.91l-9.96-9.96M7.37 7.37 1.5 1.5v19.91"
-          stroke="currentColor"
-          stroke-width="3"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
-      </svg>
+      <img src="media/favicon.svg" width="22" height="16" alt="" />
       <span>Monapad</span>
     </div>
     <a href="#" class="app-download btn flex items-center justify-center">Download</a>
@@ -18,9 +12,9 @@
 
 <main>
   <!-- hero -->
-  <section>
+  <section class="wave-section">
+    <canvas class="symbol-waves" aria-hidden="true"></canvas>
     <div class="container hero relative flex flex-col items-start">
-      <canvas class="hero-particles" aria-hidden="true"></canvas>
       <div class="hero-text text-left">
         <h1 class="hero-title">
           Built to give you absolute control over your words, Monapad is the ultimate text editor.
@@ -47,69 +41,7 @@
       </div>
 
       <div class="editor-mockup relative overflow-hidden" aria-label="Monapad editor mockup">
-        <div class="editor-titlebar">
-          <div class="editor-menu-button" aria-hidden="true">
-            <svg viewBox="0 0 14 7.16" fill="none">
-              <path d="M1 1h12M1 6.16h6" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-            </svg>
-          </div>
-          <div class="editor-tab">
-            <span>Untitled.txt</span>
-            <button class="editor-tab-close" type="button" aria-label="Close tab">
-              <span class="editor-tab-dot" aria-hidden="true"></span>
-              <svg viewBox="60 0 7.5 7.5" fill="none" aria-hidden="true">
-                <path d="M66.72.5 60.22 7M66.72 7 60.22.5" stroke="currentColor" stroke-linecap="round" />
-              </svg>
-            </button>
-          </div>
-          <div class="editor-add-tab" aria-hidden="true">
-            <svg viewBox="0 0 10.27 10.27" fill="none">
-              <path d="M.5 5.14h9.27M5.14.5v9.27" stroke="currentColor" stroke-linecap="round" />
-            </svg>
-          </div>
-          <div class="editor-window-controls" aria-hidden="true">
-            <svg viewBox="0 0 67.22 7.5" fill="none">
-              <path d="M66.72.5 60.22 7M66.72 7 60.22.5M.5 3.75H7" stroke="currentColor" stroke-linecap="round" />
-              <rect x="30.36" y=".5" width="6.5" height="6.5" rx=".76" stroke="currentColor" />
-            </svg>
-          </div>
-        </div>
-        <div class="editor-canvas" aria-label="Monapad editor content">
-          <div class="editor-canvas-scroller">
-            <div class="editor-code" data-editor-code></div>
-          </div>
-        </div>
-        <div class="editor-statusbar">
-          <div class="editor-status-left">
-            <svg viewBox="0 0 9.24 9.24" fill="none" aria-hidden="true">
-              <path
-                d="M.5 2.04v-.51C.5.96.96.5 1.53.5h1.03M.5 7.19v.51c0 .57.46 1.03 1.03 1.03h1.03M6.68.5h1.03c.57 0 1.03.46 1.03 1.03v.51M6.68 8.74h1.03c.57 0 1.03-.46 1.03-1.03v-.51M1.01 4.62h7.21"
-                stroke="currentColor"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </svg>
-            <span class="editor-status-file">Untitled.txt</span>
-          </div>
-          <div class="editor-status-right">
-            <span>Modified</span>
-            <span class="editor-status-item">
-              <svg class="editor-backup-icon" viewBox="0 0 18.89 9.13" fill="none" aria-hidden="true">
-                <ellipse cx="3.25" cy="1.82" rx="2.75" ry="1.32" stroke="currentColor" />
-                <path
-                  d="M5.99 1.82V7.3c0 .73-1.23 1.32-2.75 1.32S.49 8.03.49 7.3V1.82M11.45 4.52l2.15 2.15 4.79-4.79"
-                  stroke="currentColor"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                />
-              </svg>
-            </span>
-            <span data-editor-position-status>Ln 2, Col 17</span>
-            <span>100%</span>
-            <span>CRLF</span>
-            <span>UTF-8</span>
-          </div>
-        </div>
+        {{heroWindow}}
       </div>
     </div>
   </section>
@@ -117,90 +49,67 @@
   <!-- language -->
   <section class="language">
     <div class="container feature-block relative flex flex-col items-start text-left">
-      <div class="feature-showcase media-panel-showcase items-center overflow-hidden">
-        <div class="feature-copy">
+      <div class="language-demo flex items-center w-full">
+        <div class="language-copy">
           <h3>Language designed for text</h3>
           <p>
             Structured highlighting and heading-level folding give your writing shape. Navigate, scan, and manage long
             documents the way developers manage code.
           </p>
         </div>
-        <figure class="feature-media relative">
-          <div class="feature-media-inner overflow-hidden">
-            <video src="media/language.mp4" muted loop autoplay playsinline preload="metadata"></video>
-          </div>
-        </figure>
-      </div>
-    </div>
-  </section>
-
-  <section>
-    <div class="container feature-block relative flex flex-col items-start text-left">
-      <div class="feature-showcase media-panel-showcase media-left items-center overflow-hidden">
-        <figure class="feature-media relative">
-          <div class="feature-media-inner overflow-hidden">
-            <img src="media/note.png" alt="" />
-          </div>
-        </figure>
-        <div class="feature-copy">
-          <h3>Your notes, always there</h3>
-          <p>
-            Zero-file management. Pure writing. Everything saves itself, stays organized, and is ready the moment you
-            need it.
-          </p>
+        <div class="language-editor compact-editor" aria-hidden="true">
+          <div class="editor-code" data-language-editor></div>
         </div>
       </div>
-    </div>
-  </section>
-
-  <!-- split view -->
-  <section class="split-view">
-    <div class="container feature-block relative flex flex-col items-start text-left">
-      <div class="feature-showcase media-panel-showcase comparison-showcase items-center overflow-hidden">
-        <div class="feature-copy">
-          <h3>Keep both in view</h3>
-          <p>
-            Keep your reference beside your draft. Split View lets you edit side by side or top and bottom, with a
-            draggable divider to give each pane the space it needs.
-          </p>
-        </div>
-        <figure class="feature-media relative">
-          <div class="feature-media-inner overflow-hidden">
+      <div class="feature-cards">
+        <article class="feature-card">
+          <figure class="feature-card-media">
+            <img src="media/note.png" width="1059" height="667" loading="lazy" alt="Notes sidebar beside an open note" />
+          </figure>
+          <div class="feature-card-copy">
+            <h3>Your notes, always there</h3>
+            <p>
+              Zero-file management. Pure writing. Everything saves itself, stays organized, and is ready the moment you
+              need it.
+            </p>
+          </div>
+        </article>
+        <article class="feature-card">
+          <figure class="feature-card-media">
             <img
               src="media/split-view.png"
-              width="1061"
-              height="668"
+              width="1059"
+              height="667"
               loading="lazy"
-              alt="Split View showing Commonplace Notes and Studio Journal side by side"
+              alt="Three documents in Split View, with one pane on the left and two stacked on the right"
             />
+          </figure>
+          <div class="feature-card-copy">
+            <h3>Arrange your workspace</h3>
+            <p>
+              Drag a tab to any edge of a pane to split it. Combine horizontal and vertical splits and resize each pane.
+              Move tabs between windows, or drag one outside to open a new window.
+            </p>
           </div>
-        </figure>
-      </div>
-    </div>
-  </section>
-
-  <!-- diff view -->
-  <section class="diff-view">
-    <div class="container feature-block relative flex flex-col items-start text-left">
-      <div class="feature-showcase media-panel-showcase comparison-showcase media-left items-center overflow-hidden">
-        <figure class="feature-media relative">
-          <div class="feature-media-inner overflow-hidden">
+        </article>
+        <article class="feature-card">
+          <figure class="feature-card-media">
             <img
               src="media/diff-view.png"
-              width="1031"
-              height="666"
+              width="1059"
+              height="667"
               loading="lazy"
               alt="Diff View highlighting removed lines in red and added lines in green"
             />
+          </figure>
+          <div class="feature-card-copy">
+            <h3>See exactly what changed</h3>
+            <p>
+              Compare your working copy with the file on disk. Diff View highlights additions and deletions, so you can
+              review your edits without losing track of the original.
+            </p>
           </div>
-        </figure>
-        <div class="feature-copy">
-          <h3>See exactly what changed</h3>
-          <p>
-            Compare your working copy with the file on disk. Diff View highlights additions and deletions, so you can
-            review your edits without losing track of the original.
-          </p>
-        </div>
+        </article>
       </div>
     </div>
   </section>
@@ -210,12 +119,12 @@
     <div class="container feature-block relative flex flex-col items-start text-left">
       <div class="shortcuts-demo flex flex-row items-center w-full">
         <div class="shortcuts-copy">
-          <h3>Every shortcut developers use</h3>
+          <h3>The precision of a code editor</h3>
           <p>
-            Powered by the same Monaco Editor used in VSCode, Monapad brings the powerful shortcut ecosystem and precise
-            editing features directly to your writing workflow.<br />
+            Built on Zed’s editor, Monapad brings the powerful shortcut ecosystem and precise editing features directly
+            to your writing workflow.<br />
             <a href="https://github.com/sheetau/monapad/blob/main/README.md#shortcuts" target="_blank">
-              See all shortcuts
+              View common shortcuts
               <svg width="8" height="13" viewBox="0 0 8 13" fill="none" xmlns="http://www.w3.org/2000/svg">
                 <path
                   d="M1 12L7 6.5L1 1"
@@ -228,179 +137,104 @@
             </a>
           </p>
         </div>
-        <div class="command-list relative select-none overflow-hidden">
-          <div class="command-input" id="commandSearchInput"></div>
-          <div class="command-results" id="commandSearchResults" aria-hidden="true"></div>
-          <div class="command-list-overlay absolute"></div>
+        <div class="picker command-list select-none overflow-hidden" aria-hidden="true">
+          <div class="command-input" id="commandSearchInput" data-placeholder="Type the name of a command to run."></div>
+          <div class="command-results" id="commandSearchResults"></div>
+          <div class="command-footer"><span>Run</span><kbd>↵</kbd></div>
         </div>
       </div>
-      <div class="shortcuts-images-wrapper w-full overflow-visible">
-        <div class="shortcuts-images flex flex-row w-full">
-          <div class="shortcut-img relative flex flex-col items-start overflow-hidden">
-            <div class="shortcut-label">Find and Replace</div>
-            <div class="shortcut-key">Ctrl + F/H</div>
-            <div class="shortcut-img-container relative overflow-hidden">
-              <img src="media/shortcuts_1.png" alt="Find and Replace" />
+      <div class="feature-cards shortcut-cards">
+        <article class="feature-card">
+          <div class="feature-card-media shortcut-search" aria-hidden="true">
+            <div class="shortcut-scene">
+              <div class="buffer-search">
+                <div class="search-field">
+                  <span class="search-value">lighthouse</span>
+                  <span>Aa</span><u>wd</u><span>.*</span>
+                </div>
+                <div class="search-actions">
+                  <svg viewBox="0 0 16 16" class="replace-toggle"><path d="M2 8V2h6M7 5l4 4m0-3v3H8" /><text x="7" y="15">R</text></svg>
+                  <svg viewBox="0 0 16 16"><path d="M2 4h10M5 8h9M5 12h7M2 8v4" /></svg>
+                  <svg viewBox="0 0 16 16"><text x="1" y="9">S</text><path d="M10 9v6m-3-3h6m-5-2 4 4m0-4-4 4" /></svg>
+                  <span class="match-navigation">‹ ›</span><span>1/3</span><span class="search-close">×</span>
+                </div>
+                <div class="search-field"><span class="search-value">beacon<span class="caret-slot"></span></span></div>
+                <div class="search-actions">
+                  <svg viewBox="0 0 16 16"><text x="1" y="10">R</text><path d="M8 6q5 0 5 5v2m-2-2 2 2 2-2" /></svg>
+                  <svg viewBox="0 0 16 16"><text x="1" y="10">R</text><path d="M11 8v7m-3.5-3.5h7m-6-2.5 5 5m0-5-5 5" /></svg>
+                </div>
+              </div>
+              <div class="compact-editor"><div class="editor-code" data-search-editor></div></div>
             </div>
           </div>
-          <div class="shortcut-img relative flex flex-col items-start overflow-hidden">
-            <div class="shortcut-label">Multi Cursor</div>
-            <div class="shortcut-key">Alt + Click</div>
-            <div class="shortcut-img-container relative overflow-hidden">
-              <img src="media/shortcuts_2.png" alt="Multi Cursor" />
+          <div class="feature-card-copy">
+            <h3>Find and Replace</h3>
+            <p class="shortcut-key">Ctrl + F/H</p>
+          </div>
+        </article>
+        <article class="feature-card">
+          <div class="feature-card-media shortcut-cursors" aria-hidden="true">
+            <div class="shortcut-scene compact-editor">
+              <div class="editor-code" data-cursor-editor></div>
             </div>
           </div>
-          <div class="shortcut-img relative flex flex-col items-start overflow-hidden">
-            <div class="shortcut-label">Go to Heading</div>
-            <div class="shortcut-key">Ctrl + Shift + O</div>
-            <div class="shortcut-img-container relative overflow-hidden">
-              <img src="media/shortcuts_3.png" alt="Go to Heading" />
+          <div class="feature-card-copy">
+            <h3>Multi Cursor</h3>
+            <p class="shortcut-key">Alt + Click</p>
+          </div>
+        </article>
+        <article class="feature-card">
+          <div class="feature-card-media shortcut-outline" aria-hidden="true">
+            <div class="shortcut-scene">
+              <div class="picker outline-picker">
+                <div class="command-input outline-query"><span><span class="caret-slot"></span>Go to Symbol in Editor...</span></div>
+                <div data-outline-results></div>
+              </div>
+              <div class="compact-editor"><div class="editor-code" data-outline-editor></div></div>
             </div>
           </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- QR sharing -->
-  <section class="qr-sharing">
-    <div class="container feature-block relative flex flex-col items-start text-left">
-      <div class="feature-showcase media-panel-showcase qr-showcase media-left items-center overflow-hidden">
-        <figure class="feature-media flex items-center justify-center">
-          <div class="feature-media-inner overflow-hidden">
-            <img
-              src="media/qr.png"
-              width="456"
-              height="434"
-              loading="lazy"
-              alt="Monapad sharing dialog with a QR code and a local sharing link"
-            />
+          <div class="feature-card-copy">
+            <h3>Go to Heading</h3>
+            <p class="shortcut-key">Ctrl + Shift + O</p>
           </div>
-        </figure>
-        <div class="feature-copy">
-          <h3>One click to your phone</h3>
-          <p>
-            Generate a QR code over your local network and scan to send any text to your phone instantly. No cloud
-            account required.
-          </p>
-        </div>
+        </article>
       </div>
     </div>
   </section>
 
   <!-- dark themes -->
   <section class="themes">
-    <div class="container feature-block relative flex flex-col items-start text-left">
-      <div class="default-themes flex flex-row items-center w-full">
-        <div class="themes-text">
-          <h3>Focus in the dark</h3>
-          <p>Three dark themes ship by default. Clarity and comfort, from the first word to the last.</p>
-          <div class="theme-buttons flex flex-row">
-            <div class="theme-button ash flex flex-row items-center">
-              <div></div>
-              <span class="onyx">Ash</span>
-            </div>
-            <div class="theme-button dark flex flex-row items-center">
-              <div></div>
-              <span class="onyx">Dark</span>
-            </div>
-            <div class="theme-button onyx flex flex-row items-center">
-              <div></div>
-              <span class="onyx">Onyx</span>
-            </div>
-          </div>
-        </div>
-        <div class="themes-group relative flex flex-col overflow-hidden select-none">
-          <div class="themes-shadow">
-            <div class="themes-wrapper flex flex-row overflow-hidden">
-              <div class="line-number">
-                1<br />2<br />3<br /><br /><br />4<br />5<br />6<br />7<br />8<br />9<br />10<br />11
-              </div>
-              <div class="themes-content">
-                <span class="themes-h1"><span class="marker"># </span>Evening Notes</span><br /><br />
-                <span class="themes-h2"><span class="marker">## </span>Desk Routine</span><br /><br />
-                The room grows quieter after midnight, especially once the rain starts against the window and the sound
-                of traffic fades into the background. Revisiting old notes at this hour often reveals details that felt
-                insignificant during the day but suddenly seem worth preserving.<br /><br />
-                <span class="list-marker">1. </span>Finish the draft.<br /><span class="list-marker">2. </span>Organize
-                scattered notes.<br /><span class="list-marker">3. </span>Back up everything before sleep.<br /><br />
-                <span class="subtext"
-                  ><span class="marker">-# </span>Reminder: unfinished thoughts are easier to lose than files.</span
-                >
-              </div>
-            </div>
-          </div>
-
-          <div class="themes-shadow">
-            <div class="themes-wrapper flex flex-row overflow-hidden">
-              <div class="line-number">
-                1<br />2<br />3<br /><br /><br />4<br />5<br />6<br />7<br />8<br />9<br />10<br />11
-              </div>
-              <div class="themes-content">
-                <span class="themes-h1"><span class="marker"># </span>Evening Notes</span><br /><br />
-                <span class="themes-h2"><span class="marker">## </span>Desk Routine</span><br /><br />
-                The room grows quieter after midnight, especially once the rain starts against the window and the sound
-                of traffic fades into the background. Revisiting old notes at this hour often reveals details that felt
-                insignificant during the day but suddenly seem worth preserving.<br /><br />
-                <span class="list-marker">1. </span>Finish the draft.<br /><span class="list-marker">2. </span>Organize
-                scattered notes.<br /><span class="list-marker">3. </span>Back up everything before sleep.<br /><br />
-                <span class="subtext"
-                  ><span class="marker">-# </span>Reminder: unfinished thoughts are easier to lose than files.</span
-                >
-              </div>
-            </div>
-          </div>
-
-          <div class="themes-shadow">
-            <div class="themes-wrapper flex flex-row overflow-hidden">
-              <div class="line-number">
-                1<br />2<br />3<br /><br /><br />4<br />5<br />6<br />7<br />8<br />9<br />10<br />11
-              </div>
-              <div class="themes-content">
-                <span class="themes-h1"><span class="marker"># </span>Evening Notes</span><br /><br />
-                <span class="themes-h2"><span class="marker">## </span>Desk Routine</span><br /><br />
-                The room grows quieter after midnight, especially once the rain starts against the window and the sound
-                of traffic fades into the background. Revisiting old notes at this hour often reveals details that felt
-                insignificant during the day but suddenly seem worth preserving.<br /><br />
-                <span class="list-marker">1. </span>Finish the draft.<br /><span class="list-marker">2. </span>Organize
-                scattered notes.<br /><span class="list-marker">3. </span>Back up everything before sleep.<br /><br />
-                <span class="subtext"
-                  ><span class="marker">-# </span>Reminder: unfinished thoughts are easier to lose than files.</span
-                >
-              </div>
-            </div>
-          </div>
+    <div class="container feature-block default-themes">
+      <div class="themes-text">
+        <h3>Focus in the dark</h3>
+        <p>Choose from five built-in dark themes, or customize the colors to suit your writing space.</p>
+        <div class="theme-buttons flex flex-row">{{themeButtons}}</div>
+      </div>
+      <div class="themes-group">
+        <div class="editor-mockup theme-window compact-editor relative overflow-hidden select-none" data-theme="ash" aria-hidden="true" inert>
+          {{themeWindow}}
         </div>
       </div>
-
-      <div class="feature-showcase custom-themes items-center overflow-hidden">
-        <div class="feature-copy custom-theme-text flex flex-col items-start">
-          <h3>{{customThemes.title}}</h3>
-          <p>{{customThemes.description}}</p>
-          <a
-            href="https://github.com/sheetau/monapad?tab=contributing-ov-file#how-to-setup-custom-theme"
-            target="_blank"
-          >
-            Learn about custom themes
-            <svg width="8" height="13" viewBox="0 0 8 13" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <path
-                d="M1 12L7 6.5L1 1"
-                stroke="#F7F8F8"
-                stroke-width="1.5"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </svg>
-          </a>
-        </div>
-        <figure class="feature-media custom-theme-image relative overflow-visible">
-          <img src="media/ss_ayu.png" alt="ayu theme" />
-        </figure>
-      </div>
+      <a class="themes-link"
+        href="https://github.com/sheetau/monapad/blob/main/CONTRIBUTING.md#themes"
+        target="_blank"
+      >
+        Learn about custom themes
+        <svg width="8" height="13" viewBox="0 0 8 13" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path
+            d="M1 12L7 6.5L1 1"
+            stroke="#F7F8F8"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </a>
     </div>
   </section>
 
-  <section>
+  <section class="wave-section">
+    <canvas class="symbol-waves" aria-hidden="true"></canvas>
     <div class="container feature-block prefooter relative flex flex-col items-center text-left">
       <h2 class="w-full text-center">Try Monapad now.</h2>
       <div class="hero-buttons prefooter-buttons flex">
