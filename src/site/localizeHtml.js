@@ -1,5 +1,9 @@
 import editorWindow from "./editor-window.html";
 
+function headerBlurRadius(position) {
+  return 10 * (1 - position) ** 2;
+}
+
 // Interpolate neighboring Gaussian kernels on one backdrop sample. The RGB weights
 // sum to one at every height, so the output has no transparent gaps or strip edges.
 function createHeaderBlur() {
@@ -9,7 +13,7 @@ function createHeaderBlur() {
   const weightImage = `data:image/svg+xml,${encodeURIComponent(ramp)}`;
   const passes = [];
   for (let i = 0; i <= intervals; i++) {
-    const radius = 10 * (1 - i / intervals) ** 2;
+    const radius = headerBlurRadius(i / intervals);
     const top = (i - 1) * step;
     const band = `x="0" width="100%" y="${top}%" height="${2 * step}%"`;
     passes.push(`
@@ -27,6 +31,13 @@ function createHeaderBlur() {
     </filter></defs></svg>`;
 }
 const headerBlur = createHeaderBlur();
+
+// On iOS each layer samples the page directly. Paint the weakest first, then
+// fade each stronger sample into its neighbor using the same radius curve.
+const nativeBlurLayers = [0.75, 0.5, 0.25, 0].map(position => {
+  const radius = headerBlurRadius(position);
+  return `<span style="--blur-radius:${radius}px;--fade-start:${position * 100}%;--fade-end:${(position + 0.25) * 100}%"></span>`;
+}).join("");
 
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -62,6 +73,7 @@ export function localizeHtml(template, locale) {
   const assetBase = process.env.NEXT_PUBLIC_BASE_PATH ?? "/monapad";
   let html = template
     .replace("{{headerBlur}}", headerBlur)
+    .replace("{{nativeBlurLayers}}", nativeBlurLayers)
     .replaceAll('src="media/', `src="${assetBase}/media/`)
     .replaceAll('href="media/', `href="${assetBase}/media/`);
 

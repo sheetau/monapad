@@ -381,6 +381,35 @@ header {
   /* Supply the live page pixels to the variable-radius SVG filter. */
   -webkit-backdrop-filter: blur(0.01px);
   backdrop-filter: blur(0.01px);
+  filter: url(#header-blur);
+}
+.header-glass > span {
+  display: none;
+}
+/* iOS WebKit composites backdrop-filter separately from an SVG filter's SourceGraphic. */
+@supports (-webkit-touch-callout: none) {
+  .header-glass {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    filter: none;
+  }
+  .header-glass > span {
+    display: block;
+    position: absolute;
+    inset: 0;
+    -webkit-backdrop-filter: blur(var(--blur-radius));
+    backdrop-filter: blur(var(--blur-radius));
+    --blur-mask: linear-gradient(to bottom, black var(--fade-start), transparent var(--fade-end));
+    -webkit-mask-image: var(--blur-mask);
+    mask-image: var(--blur-mask);
+  }
+  header::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(to bottom, var(--color-theme-01-hex), transparent);
+  }
 }
 .header-wrapper {
   position: relative;
