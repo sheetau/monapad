@@ -8,17 +8,19 @@
   <a href="https://github.com/sheetau/monapad/blob/main/CONTRIBUTING.md">Contributing</a>
 </p>
 
-<h1></h1>
+# Monapad
 
 **The text editor that thinks like a code editor**
 
-Built in Rust with GPUI, Monapad is a lightweight Windows text editor designed for everyday writing. It brings code-editor capabilities and readability to plain text, complete with a custom language crafted specifically for prose.
+Monapad is a fast Windows text editor for writers, built in Rust with GPUI. Fold a chapter by its heading, keep a second draft open beside it, and edit repeated phrases with multiple cursors. Your document stays in plain text.
 
-[Download for Windows](https://github.com/sheetau/monapad/releases/latest)
+**[Download for Windows](https://github.com/sheetau/monapad/releases/latest)**
+
+If Monapad fits your writing workflow, [give it a star](https://github.com/sheetau/monapad).
 
 ## Features
 
-- Start writing quickly with the native Rust and GPUI editor. In our tests, it started in about 0.4 seconds and used 83% less memory on average than the Electron version across five editing scenarios.
+- The native editor used 83% less memory on average than Monapad 1.5 across five editing scenarios in [our comparison with the Electron version](https://github.com/sheetau/monapad/releases/tag/v2.0.0).
 - Drag tabs between windows, or split a pane to work on two passages side by side.
 - Edit with multiple cursors, find and replace text, or jump to a file with the keyboard.
 - Write headings with `#`, `##` and `###`. Fold a section, mark a list, or start a line with `-# ` for quieter subtext.
