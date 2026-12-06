@@ -9,25 +9,23 @@
         }
       }
       async function handleWindowsDownload(event) {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        trackClickEvent();
+        const releasePage = event.currentTarget.href;
+        try {
+          trackClickEvent();
+        } catch { /* Analytics is optional. */ }
 
+        let destination = releasePage;
         try {
           const response = await fetch("https://api.github.com/repos/sheetau/monapad/releases/latest");
-          const data = await response.json();
-          const asset = data.assets.find((item) => item.name.match(/^Monapad-Setup-.*\.exe$/));
-
-          if (asset) {
-            setTimeout(() => {
-              window.location.href = asset.browser_download_url;
-            }, 200);
-          } else {
-            alert("Windows installer not found.");
+          if (response.ok) {
+            const release = await response.json();
+            const installer = release.assets.find((asset) => /^Monapad-Setup-.*\.exe$/i.test(asset.name));
+            destination = installer?.browser_download_url || releasePage;
           }
-        } catch (error) {
-          console.error("Download error:", error);
-          alert("Failed to fetch the latest release information.");
-        }
+        } catch { /* The release page also works if the API is unavailable. */ }
+        window.location.assign(destination);
       }
       downloadButtons.forEach((button) => {
         button.addEventListener("click", handleWindowsDownload);
@@ -236,26 +234,14 @@
       }
       cycleCommandSearch(shortcutCommands);
       const languageSwitcher = document.querySelector("[data-language-switcher]");
-      const languageSwitcherButton = languageSwitcher?.querySelector("[data-language-switcher-button]");
-      const languageOptions = languageSwitcher ? [...languageSwitcher.querySelectorAll("[data-language-value]")] : [];
-      const setLanguageMenuOpen = (isOpen) => {
-        languageSwitcher?.classList.toggle("is-open", isOpen);
-        languageSwitcherButton?.setAttribute("aria-expanded", String(isOpen));
-      };
-      languageSwitcherButton?.addEventListener("click", () => {
-        setLanguageMenuOpen(!languageSwitcher.classList.contains("is-open"));
-      });
-      languageOptions.forEach((option) => {
-        option.addEventListener("click", () => {
-          const value = option.dataset.languageValue;
-          if (!value) return;
-          localStorage.setItem("monapad-locale", option.dataset.languageCode ?? (value.includes("/ja/") ? "ja" : "en"));
-          window.location.href = value;
-        });
-      });
       document.addEventListener("click", (event) => {
-        if (!languageSwitcher?.contains(event.target)) setLanguageMenuOpen(false);
+        if (languageSwitcher?.open && !languageSwitcher.contains(event.target)) {
+          languageSwitcher.open = false;
+        }
       });
       document.addEventListener("keydown", (event) => {
-        if (event.key === "Escape") setLanguageMenuOpen(false);
+        if (event.key === "Escape" && languageSwitcher?.open) {
+          languageSwitcher.open = false;
+          languageSwitcher.querySelector("summary").focus();
+        }
       });

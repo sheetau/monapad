@@ -40,27 +40,22 @@ function replaceText(value, search, replacement) {
 function createLanguageSwitcher(locale, assetBase) {
   const label = locale.code === "ja" ? "言語" : "Language";
   const currentLabel = locale.code === "ja" ? "日本語" : "English";
-  const enSelected = locale.code === "en" ? "true" : "false";
-  const jaSelected = locale.code === "ja" ? "true" : "false";
+  const options = [["en", "English", `${assetBase}/`], ["ja", "日本語", `${assetBase}/ja/`]];
+  const links = options.map(([code, name, href]) =>
+    `<a class="language-switcher-option" href="${href}" hreflang="${code}" lang="${code}"${locale.code === code ? ' aria-current="page"' : ""}>
+       <span>${name}</span><span class="language-switcher-check" aria-hidden="true">✓</span>
+     </a>`
+  ).join("");
 
-  return `<div class="language-switcher" data-language-switcher>
-            <button class="language-switcher-button" type="button" aria-label="${label}" aria-expanded="false" data-language-switcher-button>
-              <span data-language-switcher-current>${currentLabel}</span>
+  return `<details class="language-switcher" data-language-switcher>
+            <summary class="language-switcher-button" aria-label="${label} (${currentLabel})">
+              <span>${currentLabel}</span>
               <svg viewBox="0 0 8 13" fill="none" aria-hidden="true">
                 <path d="M1 12L7 6.5L1 1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
-            </button>
-            <div class="language-switcher-menu" role="menu" data-language-switcher-menu>
-              <button class="language-switcher-option" type="button" role="menuitemradio" aria-checked="${enSelected}" data-language-value="${assetBase}/" data-language-code="en">
-                <span>English</span>
-                <span class="language-switcher-check" aria-hidden="true">✓</span>
-              </button>
-              <button class="language-switcher-option" type="button" role="menuitemradio" aria-checked="${jaSelected}" data-language-value="${assetBase}/ja/" data-language-code="ja">
-                <span>日本語</span>
-                <span class="language-switcher-check" aria-hidden="true">✓</span>
-              </button>
-            </div>
-          </div>`;
+            </summary>
+            <nav class="language-switcher-menu" aria-label="${label}">${links}</nav>
+          </details>`;
 }
 
 export function localizeHtml(template, locale) {

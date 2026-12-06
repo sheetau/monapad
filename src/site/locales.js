@@ -50,8 +50,8 @@ export const locales = {
       ],
       ["Your notes, always there", "ノートはいつもそこに"],
       [
-        "Zero-file management. Pure writing. Everything saves itself, stays organized, and is ready the moment you need it.",
-        "ファイル管理は不要。書くことだけに集中できます。すべては自動で保存され、整理され、必要な瞬間にすぐ開けます。",
+        "Zero-file management. Pure writing. Your notes save as you write, stay organized, and are ready the moment you need them.",
+        "ファイル管理は不要。書くことだけに集中できます。ノートは自動で保存され、整理され、必要な瞬間にすぐ開けます。",
       ],
       ["Arrange your workspace", "文書を好きな配置で開く"],
       [

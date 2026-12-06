@@ -60,22 +60,6 @@ export function LandingPage({ locale }) {
         <link rel="icon" type="image/svg+xml" sizes="any" href={`${assetBase}/media/favicon.svg?v=7`} />
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }} />
       </Head>
-      {locale === "en" && (
-        <Script id="locale-redirect" strategy="beforeInteractive">
-          {`
-            try {
-              if (!localStorage.getItem("monapad-locale")) {
-                var prefersJapanese = navigator.languages
-                  ? navigator.languages.some(function (language) { return /^ja\\b/i.test(language); })
-                  : /^ja\\b/i.test(navigator.language || "");
-                if (prefersJapanese && !/\\/ja\\/?$/.test(location.pathname)) {
-                  location.replace("${assetBase}/ja/");
-                }
-              }
-            } catch (_) {}
-          `}
-        </Script>
-      )}
       <div ref={shell} className="site-shell" dangerouslySetInnerHTML={{ __html: html }} />
       <Script async src="https://www.googletagmanager.com/gtag/js?id=G-F2LNNGM5B3" />
       <Script id="gtag" strategy="afterInteractive">
