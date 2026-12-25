@@ -42,7 +42,7 @@ def check():
     sources = json.loads((NATIVE / "locales/sources.json").read_text(encoding="utf8"), object_pairs_hook=unique)
     assert sources.keys() == english.keys(), sources.keys() ^ english.keys()
     pattern = re.compile(r'(?:\b(?:label|text|localized|entry|qualified)\s*\(\s*)"([A-Za-z][\w]*(?:\.[\w]+)+)"')
-    files = list((NATIVE / "src").glob("*.rs")) + list((NATIVE / "patches").glob("*.patch"))
+    files = list((NATIVE / "src").rglob("*.rs")) + list((NATIVE / "patches").rglob("*.patch"))
     for path in files:
         source = path.read_text(encoding="utf8")
         if path.suffix == ".patch":
