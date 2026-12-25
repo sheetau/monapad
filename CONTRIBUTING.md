@@ -1,6 +1,12 @@
 # Contributing to Monapad
 
-Use the [native development guide](native/README.md) to build and exercise the Windows app. Author changes under `native/`. The separate Zed checkout is generated from the pinned revision, the checked-in lockfile and the patches in `native/patches/`.
+Read the [Windows guide](native/README.md) for expected behavior and the [architecture guide](docs/ARCHITECTURE.md) to locate the relevant module. Author product changes under `native/`. The separate Zed checkout is generated from the pinned revision, lockfile and [ordered patches](native/patches/series).
+
+## Making a change
+
+1. Run `python native/check.py source` with Python 3.11+ and Git. This step needs no Rust build or GUI.
+2. Keep each commit focused on one verified change. Include a regression test for changed behavior and update the affected guide. Reuse existing editor actions, theme roles and translated labels.
+3. Follow the [development guide](docs/DEVELOPMENT.md) to rebuild and run the relevant Windows tests. In a pull request, describe the user-visible result, commands run and any scenarios you could not check. Use synthetic data for screenshots and examples.
 
 ## Themes
 
@@ -27,7 +33,6 @@ A minimal custom theme can specify just the colors it changes.
 ```
 
 Select the theme by its name in Settings. Saving edits to the file reloads its colors. Set `link_text.hover` to change the Ctrl+hover link color, which defaults to `text.accent`. Use `title.markup.markdown` for Markdown headings and `title.markup.h1` through `title.markup.h3` for Monapad headings. The legacy CSS importer uses `legacy-css.json` to map recognized custom properties and syntax styles to these roles. Widget layout, spacing and interaction are defined in Rust/GPUI.
-
 
 ## Translations
 

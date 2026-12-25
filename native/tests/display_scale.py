@@ -41,7 +41,7 @@ def run(exe, frames=None):
         displays = monitor_scales()
         if len(displays) < 2 or displays[0][0] == displays[-1][0]:
             print("SKIP: two different monitor scale factors are required.")
-            return
+            raise SystemExit(77)
         low, high = displays[0], displays[-1]
         for origin, destination in [(low, high), (high, low)]:
             with tempfile.TemporaryDirectory() as tmp, DesktopJob(windows=3, timeout=45) as job:

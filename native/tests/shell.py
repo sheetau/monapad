@@ -13,6 +13,12 @@ from startup import wait, windows
 from windows_job import DesktopJob, TemporaryProfileDirectory
 
 
+def image_pixels(image):
+    if hasattr(image, "get_flattened_data"):
+        return image.get_flattened_data()
+    return image.getdata()  # Older Pillow versions.
+
+
 def hit(hwnd, x, y, move_first=True):
     client = (int(y) & 0xffff) << 16 | (int(x) & 0xffff)
     if move_first:

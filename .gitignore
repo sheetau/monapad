@@ -32,8 +32,10 @@ _temp_backup/
 /target/
 /native/target/
 
-# Development notes
-docs/
+# Publish only maintained engineering guides. Keep prototype drafts local.
+/docs/*
+!/docs/ARCHITECTURE.md
+!/docs/DEVELOPMENT.md
 AGENTS.md
 
 # Archived prototype build output

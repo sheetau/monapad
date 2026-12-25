@@ -75,4 +75,4 @@ We welcome theme and translation contributions. See the [contributing guide](CON
 
 ## License
 
-Monapad is licensed under [GPL-3.0-or-later](LICENSE). The [native development guide](native/README.md) explains how to build the Windows release from source.
+Monapad is licensed under [GPL-3.0-or-later](LICENSE). The [development guide](docs/DEVELOPMENT.md) explains how to build and test the Windows release from source.

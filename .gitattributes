@@ -1,2 +1,18 @@
-# Apply Zed patches against the original Git blobs on all platforms.
-native/patches/*.patch text eol=lf
+* text=auto eol=lf
+*.ico binary
+*.png binary
+*.ttf binary
+
+# Preserve the Windows checkout convention for existing templates and notices.
+.gitignore text eol=crlf
+.github/FUNDING.yml text eol=crlf
+.github/ISSUE_TEMPLATE/*.md text eol=crlf
+CODE_OF_CONDUCT.md text eol=crlf
+LICENSE text eol=crlf
+native/LICENSE-APACHE text eol=crlf
+native/LICENSE-GPL text eol=crlf
+native/LICENSE-MONAPAD-MIT text eol=crlf
+
+# Context lines in a unified diff must retain upstream whitespace.
+native/patches/**/*.patch text eol=lf whitespace=-trailing-space,-space-before-tab
+native/patches/series text eol=lf

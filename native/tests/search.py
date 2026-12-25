@@ -10,7 +10,7 @@ import win32con as key
 import win32gui
 
 from editor import ctrl, press, type_text, wait_for_editor
-from shell import capture, click
+from shell import capture, click, image_pixels
 from startup import wait, windows
 from windows_job import DesktopJob
 
@@ -209,7 +209,7 @@ def file_type_icons(exe):
         ctrl(hwnd, "F", key.VK_SHIFT, key.VK_LSHIFT)
         type_text(hwnd, "needle")
         press(hwnd, key.VK_RETURN)
-        wait(lambda: (125, 108, 72) in region((32, 125, 170, 198)).getdata())
+        wait(lambda: (125, 108, 72) in image_pixels(region((32, 125, 170, 198))))
         header = (73, 93, 103, 114)
         disabled = region(header)
         magnifier = (251, 8, 275, 25)

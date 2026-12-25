@@ -14,14 +14,14 @@ import win32gui
 
 from editor import ctrl, dialog_button, press, type_text, wait_for_editor
 from recovery import checkpoint
-from shell import capture, click, hit
+from shell import capture, click, hit, image_pixels
 from startup import wait, windows
 from windows_job import DesktopJob, wait_for_exit
 
 
 def glyph_color(image, x, y, scale):
     box = tuple(round(v * scale) for v in (x - 7, y - 7, x + 8, y + 8))
-    return max(image.crop(box).convert("RGB").getdata(), key=sum)
+    return max(image_pixels(image.crop(box).convert("RGB")), key=sum)
 
 
 def assert_warning(image, x, y, scale):
@@ -305,7 +305,7 @@ def deleted_document(exe):
         def missing():
             # The filename itself is amber only while the file is absent.
             box = tuple(round(v * scale) for v in (58, 9, 130, 25))
-            return sum(1 for r, g, b in client_frame(hwnd).crop(box).getdata()
+            return sum(1 for r, g, b in image_pixels(client_frame(hwnd).crop(box))
                        if r > 180 and g > 135 and b < 100) > 5
 
         doc.unlink()

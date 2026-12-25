@@ -1,0 +1,21 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+
+[*.{py,rs,toml}]
+indent_style = space
+indent_size = 4
+
+[*.{json,yml,yaml}]
+indent_style = space
+indent_size = 2
+
+# Preserve Markdown hard breaks and unified-diff context.
+[*.{md,patch}]
+trim_trailing_whitespace = false
+
+[{.gitignore,.github/FUNDING.yml,.github/ISSUE_TEMPLATE/*.md,CODE_OF_CONDUCT.md,LICENSE,native/LICENSE-APACHE,native/LICENSE-GPL,native/LICENSE-MONAPAD-MIT}]
+end_of_line = crlf

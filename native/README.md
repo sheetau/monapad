@@ -6,44 +6,25 @@ Open Keyboard shortcuts from the main menu or command palette, or press Ctrl+K f
 
 ## Build
 
-From the repository root run `python native/build.py --release`. The Windows executable is written to `output/Monapad/Monapad.exe`. The build requires Python 3.11 or later, Git, Rust for x64 MSVC, Visual Studio C++ desktop tools with CMake and a Windows SDK. The first build downloads the [pinned Zed workspace](https://github.com/zed-industries/zed/tree/2f808b3c2de049ecfdbad0fdb26763cebfcaa3b4) and Rust dependencies into the build cache. The native crate links Zed's GPL editor under GPL-3.0-or-later.
+Run `python native/build.py --release` from the repository root on Windows. The build writes `output/Monapad/Monapad.exe` and links Zed's GPL editor under GPL-3.0-or-later. See the [development guide](../docs/DEVELOPMENT.md) for prerequisites and the [architecture guide](../docs/ARCHITECTURE.md) for source ownership and document behavior.
 
 See the [translation guide](locales/README.md) for catalog keys, terminology sources and UI checks.
 
 ## Verification
 
-Run from the repository root on Windows. The GUI tests require pywin32 and Pillow.
-
 ```powershell
-python native/build.py --release --test
-python native/tests/locales.py
-python native/tests/localization.py output/Monapad/Monapad.exe
-python native/tests/startup.py output/Monapad/Monapad.exe
-python native/tests/editor.py output/Monapad/Monapad.exe
-python native/tests/formatting.py output/Monapad/Monapad.exe
-python native/tests/recovery.py output/Monapad/Monapad.exe
-python native/tests/notes.py output/Monapad/Monapad.exe
-python native/tests/search.py output/Monapad/Monapad.exe
-python native/tests/preview.py output/Monapad/Monapad.exe
-python native/tests/shell.py output/Monapad/Monapad.exe
-python native/tests/appearance.py output/Monapad/Monapad.exe
-python native/tests/gutter.py output/Monapad/Monapad.exe
-python native/tests/keymap.py output/Monapad/Monapad.exe
-python native/tests/reopen.py output/Monapad/Monapad.exe
-python native/tests/zoom.py output/Monapad/Monapad.exe
-python native/tests/tab_drag.py output/Monapad/Monapad.exe
-python native/tests/display_scale.py output/Monapad/Monapad.exe
-python native/tests/merge.py output/Monapad/Monapad.exe
-python native/tests/disk_view.py output/Monapad/Monapad.exe
+python native/check.py source
+python native/check.py gui startup editor
+python native/check.py full
 ```
 
-The display-scale test exercises a tab transfer between two monitors with different Windows scale factors when available. The GUI tests use temporary profiles and private, noninteractive desktops. The runner silences Monapad’s system bell and native dialog notifications for its child processes. A Job Object bounds the test processes and their memory. A watchdog stops the job if the editor exceeds the expected window count or the test deadline. Startup checks cover internal options, simultaneous launches and forwarding. Recovery checks open synthetic legacy data, interrupt the native editor, alter the disk file and verify that both sides of the next three-way merge survive.
+These are independent options. The source checks require only Git and Python 3.11+. The GUI command uses the existing release and disposable profiles on private desktops. The full check builds the release, runs source and Rust checks and exercises all GUI scenarios. See [test selection](../docs/DEVELOPMENT.md#selecting-gui-tests) for focused checks and display requirements.
 
 ## Installer
 
 For a first-time installation, the final page offers **Launch Monapad**, selected by default. Updating an existing installation starts the new editor automatically when setup completes.
 
-With NSIS 3 on PATH, run `python native/installer/package.py`. Use `--compiler <makensis.exe>` to select a specific compiler. The build produces the installer and update manifest in `output/installer/`. Check the packaged payload with `python native/tests/package.py --seven-zip <7z.exe>`. Run `python native/tests/upgrade.py <makensis.exe>` to exercise installation, upgrade and uninstall under a temporary directory and registry key. Pass `--legacy-directory <unpacked-1.5.0>` to verify the complete legacy payload and the silent update-and-relaunch path.
+See [installer and update checks](../docs/DEVELOPMENT.md#installer-and-updates) for packaging, manifest verification and isolated upgrade tests.
 
 ## Editing and recovery
 
@@ -65,9 +46,9 @@ Settings → Display → File type icons controls file icons in document tabs an
 
 Settings offers three startup modes. All windows restores the previous session. Last window restores one window. Empty window starts fresh and asks about unsaved changes when closing. A window closed separately while others remain prompts for changes that would otherwise be lost. A search or bookmark excerpt uses the source document's save and recovery behavior. If the only edit is in an excerpt, its source opens as a document on restoration.
 
-On first launch the installed application imports legacy Notes, recoverable text and the last valid 1.x session into `%APPDATA%\monapad\native\Library`. The import also reads supported preferences, recent files, pinned tabs and split positions. The source profile stays available to the earlier application. Under `Library`, new Notes use UUID filenames. Import preserves the original note IDs and folders. Existing native notes retain their paths. The first nonblank line supplies the displayed title, including the tooltip in the Notes list. Recovery contains imported working copies and backups when available. Explicitly discarded unsaved drafts are stored under `Recovery/Discarded`. Ctrl+Shift+T reopens the last closed item in the active pane. Session restoration asks before opening each additional group of three windows. The application enforces a ceiling of twelve live windows per profile.
+On first launch the installed application imports legacy Notes, recoverable text and the last valid 1.x session into `%APPDATA%\monapad\native\Library`. The import also reads supported preferences, recent files, pinned tabs and split positions. The source profile stays available to the earlier application. Under `Library`, new Notes use UUID filenames. Import preserves the original note IDs and folders. Existing native notes retain their paths. The first nonblank line supplies the displayed title, including the tooltip in the Notes list. Recovery contains imported working copies and backups when available. Explicitly discarded unsaved drafts are stored under `Recovery/Discarded`. Session restoration asks before opening each additional group of three windows. The application enforces a ceiling of twelve live windows per profile.
 
-Ctrl+P excludes files inside the profile’s `Library/Recovery` folder. Ctrl+Shift+T restores a discarded draft as an unsaved tab at its previous position. Ctrl+S then asks where to save it. The original recovery copy remains in `Recovery/Discarded` across restarts. Use the Recovery folder command to inspect these files.
+Ctrl+P excludes files inside the profile’s `Library/Recovery` folder. Ctrl+Shift+T reopens recently closed tabs in reverse order at their previous positions. A discarded draft reopens as an unsaved tab. Ctrl+S then asks where to save it. The original recovery copy remains in `Recovery/Discarded` across restarts. Use the Recovery folder command to inspect these files.
 
 The backup icon reports the session copy of unsaved edits. Its tooltip reports the current state. The icon fades to a new color only after the state settles.
 
