@@ -16,7 +16,7 @@ use windows_sys::Win32::{
     Graphics::Gdi::{ClientToScreen, ScreenToClient},
     UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, WindowFromPoint},
 };
-use workspace::{MultiWorkspace, Pane, Workspace, pane::DraggedTab};
+use workspace::{MultiWorkspace, Pane, SplitDirection, Workspace, pane::DraggedTab};
 
 const TAB_DETACH_TOLERANCE: f32 = 15.;
 
@@ -391,21 +391,48 @@ struct Placement {
     mark: Mark,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum DropHint {
+    Insert(Mark),
+    Split(EntityId, SplitDirection),
+}
+
+enum ExternalDrop {
+    Strip(Entity<Pane>, Option<Placement>),
+    Split(Entity<Pane>, SplitDirection),
+}
+
+impl ExternalDrop {
+    fn hint(&self) -> Option<DropHint> {
+        match self {
+            Self::Strip(_, placement) => placement.as_ref().map(|p| DropHint::Insert(p.mark)),
+            Self::Split(pane, direction) => Some(DropHint::Split(pane.entity_id(), *direction)),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Feedback {
     external: bool,
     header_window: Option<gpui::AnyWindowHandle>,
     ghost: Option<TabGhost>,
     cursor: Option<TabDragCursor>,
-    mark: Option<Mark>,
+    hint: Option<DropHint>,
 }
 impl gpui::Global for Feedback {}
 
 pub fn insertion_edge(id: EntityId, cx: &App) -> Option<bool> {
-    cx.try_global::<Feedback>()?
-        .mark
-        .filter(|mark| mark.id == id)
-        .map(|mark| mark.after)
+    match cx.try_global::<Feedback>()?.hint? {
+        DropHint::Insert(mark) if mark.id == id => Some(mark.after),
+        _ => None,
+    }
+}
+
+pub fn external_split(id: EntityId, cx: &App) -> Option<SplitDirection> {
+    match cx.try_global::<Feedback>()?.hint? {
+        DropHint::Split(pane, direction) if pane == id => Some(direction),
+        _ => None,
+    }
 }
 
 pub fn handles_drag(window: &Window, cx: &App) -> bool {
@@ -417,7 +444,7 @@ pub fn handles_drag(window: &Window, cx: &App) -> bool {
 pub fn clear_feedback(cx: &mut App) {
     if cx.has_global::<Feedback>() {
         let feedback = cx.remove_global::<Feedback>();
-        if feedback.mark.is_some() {
+        if feedback.hint.is_some() {
             cx.refresh_windows();
         }
     }
@@ -535,7 +562,7 @@ fn destination<R>(
     pointer: &PointerTarget,
     source: &Window,
     cx: &mut App,
-    mut visit: impl FnMut(Option<Entity<Pane>>, Option<Placement>, &mut Window, &mut App) -> R,
+    mut visit: impl FnMut(Option<ExternalDrop>, &Entity<Workspace>, &mut Window, &mut App) -> R,
 ) -> Option<R> {
     for other in cx.windows() {
         if other == source.window_handle() {
@@ -569,11 +596,19 @@ fn destination<R>(
                         .cloned()
                 })
             });
-            let placement = lane
-                .as_ref()
-                .and_then(|pane| slots?.placement(pos, pane, cx));
-            let pane = lane.or_else(|| body_at(ws, pos, cx));
-            Some(visit(pane, placement, window, cx))
+            let site = if let Some(pane) = lane {
+                let placement = slots.and_then(|slots| slots.placement(pos, &pane, cx));
+                Some(ExternalDrop::Strip(pane, placement))
+            } else {
+                body_at(ws, pos, cx).map(|pane| {
+                    // The strip owns insertion. In the center use the default
+                    // split direction, just like the keyboard split command.
+                    let direction = Pane::split_direction_at(pane.read(cx).tab_drop_bounds(), pos, cx)
+                        .unwrap_or(SplitDirection::Right);
+                    ExternalDrop::Split(pane, direction)
+                })
+            };
+            Some(visit(site, root.workspace(), window, cx))
         });
         if let Ok(Some(result)) = result {
             return Some(result);
@@ -645,22 +680,22 @@ pub fn moved(event: &gpui::DragMoveEvent<DraggedTab>, window: &mut Window, cx: &
             (!matches!(site, LocalDrop::Body)).then(|| window.window_handle()),
             cx,
         );
-        feedback(&pointer, None, cursor, mark, cx);
+        feedback(&pointer, None, cursor, mark.map(DropHint::Insert), cx);
         window.refresh();
         return;
     }
-    let target = destination(&pointer, window, cx, |pane, placement, _, _| {
-        (pane.is_some(), placement.map(|p| p.mark))
+    let target = destination(&pointer, window, cx, |site, _, _, _| {
+        (site.is_some(), site.as_ref().and_then(ExternalDrop::hint))
     });
     let cursor = match target {
         Some((true, _)) if !pinned => DropCursor::Move,
         None if !pinned && can_detach(workspace.read(cx), cx) => DropCursor::NewWindow,
         _ => DropCursor::Forbidden,
     };
-    let mark = if pinned {
+    let hint = if pinned {
         None
     } else {
-        target.and_then(|(_, mark)| mark)
+        target.and_then(|(_, hint)| hint)
     };
     if let Some(slots) = window_slots(window, &owner, cx) {
         slots.leave_lane((cursor != DropCursor::Forbidden).then_some(id));
@@ -671,7 +706,7 @@ pub fn moved(event: &gpui::DragMoveEvent<DraggedTab>, window: &mut Window, cx: &
         &pointer,
         target.map(|_| pointer.target),
         Some(cursor),
-        mark,
+        hint,
         cx,
     );
 }
@@ -689,7 +724,7 @@ fn feedback(
     pointer: &PointerTarget,
     destination: Option<HWND>,
     cursor: Option<DropCursor>,
-    mark: Option<Mark>,
+    hint: Option<DropHint>,
     cx: &mut App,
 ) {
     let state = cx.default_global::<Feedback>();
@@ -705,8 +740,8 @@ fn feedback(
     } else {
         state.cursor = None;
     }
-    if state.mark != mark {
-        state.mark = mark;
+    if state.hint != hint {
+        state.hint = hint;
         cx.refresh_windows();
     }
 }
@@ -791,11 +826,17 @@ pub fn release(event: &MouseUpEvent, window: &mut Window, cx: &mut App) {
     if index < source.read(cx).pinned_count() {
         return;
     }
-    if let Some(moved) = destination(&pointer, window, cx, |fallback, placement, window, cx| {
-        let Some(fallback) = fallback else {
-            return false;
+    if let Some(moved) = destination(&pointer, window, cx, |site, workspace, window, cx| {
+        let (pane, index) = match site {
+            Some(ExternalDrop::Strip(fallback, placement)) => {
+                placement.map_or((fallback, None), |p| (p.pane, Some(p.index)))
+            }
+            Some(ExternalDrop::Split(target, direction)) => {
+                let pane = workspace.update(cx, |ws, cx| ws.split_pane(target, direction, window, cx));
+                (pane, None)
+            }
+            None => return false,
         };
-        let (pane, index) = placement.map_or((fallback, None), |p| (p.pane, Some(p.index)));
         pane.update(cx, |pane, cx| {
             pane.add_item(item.clone(), true, true, index, window, cx)
         });

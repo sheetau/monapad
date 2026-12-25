@@ -77,3 +77,4 @@ disk-convergence.patch
 windows-file-watch.patch
 top-edge-hitboxes.patch
 scrollbar-viewport.patch
+external-tab-split.patch

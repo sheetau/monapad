@@ -97,7 +97,12 @@ Keep [tab placement](../native/src/tab_strip.rs), [drag targeting](../native/src
 and the [drag preview](../native/src/tab_ghost.rs) consistent across window
 scales. Snap each edge of the captured tab with the source window's GPUI
 pixel rounding. Preserve its original pixels and pointer grip throughout the
-drag. Editor text zoom, global font size and [pane zoom](../native/src/pane_zoom.rs)
+drag. Across windows use the destination's coordinates for both the preview
+and the drop. Tab strips accept insertions. Editor bodies reuse Zed's split
+directions and overlay, defaulting to a right split in the center. Remove
+the source only after the receiving pane owns the live item.
+
+Editor text zoom, global font size and [pane zoom](../native/src/pane_zoom.rs)
 have independent scopes.
 
 Use the editor's maximum scroll position for the scrollbar, markers and

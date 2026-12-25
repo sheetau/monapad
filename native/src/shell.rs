@@ -58,6 +58,7 @@ pub fn install(
             zoom_titlebar: crate::pane_zoom::titlebar,
             corner_overlay: design::editor_corners,
             tab_strip_handles_drag: crate::tab_drag::handles_drag,
+            external_tab_split: crate::tab_drag::external_split,
         });
     }
     ws.register_action(|ws, _: &RefreshNotes, _, cx| {

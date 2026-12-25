@@ -1,0 +1,41 @@
+--- a/crates/workspace/src/workspace.rs
++++ b/crates/workspace/src/workspace.rs
+@@ -1679,6 +1679,7 @@
+     pub zoom_titlebar: fn(Entity<Pane>, &App) -> AnyElement,
+     pub corner_overlay: fn(Pixels) -> AnyElement,
+     pub tab_strip_handles_drag: fn(&Window, &App) -> bool,
++    pub external_tab_split: fn(gpui::EntityId, &App) -> Option<SplitDirection>,
+ }
+ 
+ impl gpui::Global for EditorFrame {}
+--- a/crates/workspace/src/pane.rs
++++ b/crates/workspace/src/pane.rs
+@@ -4569,6 +4569,10 @@
+             .contribute_context(&mut key_context, cx);
+ 
+         let should_display_tab_bar = self.should_display_tab_bar.clone();
++        // A tab dragged from another window is captured by its source, so this
++        // pane receives no local drag events. Use the same overlay for both.
++        let external_split = cx.try_global::<crate::EditorFrame>()
++            .and_then(|frame| (frame.external_tab_split)(cx.entity_id(), cx));
+         let notebook_zoom = self.zoomed && cx.has_global::<crate::EditorFrame>();
+         let display_tab_bar = !notebook_zoom && should_display_tab_bar(window, cx);
+         let Some(project) = self.project.upgrade() else {
+@@ -4814,7 +4818,7 @@
+                     .child(
+                         // drag target
+                         div()
+-                            .invisible()
++                            .when(external_split.is_none(), |target| target.invisible())
+                             .absolute()
+                             .bg(cx.theme().colors().drop_target_background)
+                             .when(!cx.try_global::<crate::EditorFrame>().is_some_and(|frame| (frame.tab_strip_handles_drag)(window, cx)), |target| {
+@@ -4846,7 +4850,7 @@
+                             }))
+                             .map(|div| {
+                                 let size = DefiniteLength::Fraction(0.5);
+-                                match self.drag_split_direction {
++                                match external_split.or(self.drag_split_direction) {
+                                     None => div.top_0().right_0().bottom_0().left_0(),
+                                     Some(SplitDirection::Up) => {
+                                         div.top_0().left_0().right_0().h(size)

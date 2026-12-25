@@ -341,6 +341,71 @@ def run(exe, screenshots=None):
         print("PASS: one tear-off, exact drop into an existing window, buffer and Undo preserved.")
 
 
+def external_split(exe):
+    """A captured drag paints the receiving pane and transfers the live editor."""
+    from preview import pane_count
+    from shell import click, client_frame
+
+    # Two editor windows and the single drag feedback popup.
+    with TemporaryProfileDirectory() as tmp, DesktopJob(windows=3, timeout=40) as job:
+        root = Path(tmp)
+        profile = root / "profile"
+        moved, stayed = root / "moved.txt", root / "stayed.txt"
+        moved.write_bytes(b"moved")
+        stayed.write_bytes(b"stayed")
+        _, pid = job.start(exe, [moved, stayed], profile)
+        wait(lambda: windows(pid) and stayed.name in win32gui.GetWindowText(windows(pid)[0]))
+        dest = windows(pid)[0]
+        place(dest, 30, 80)
+        wait_for_editor(dest, root)
+        check_tab(dest, 1, moved.name)
+        type_text(dest, "Edit ")
+        drag(dest, (75, 16), (805, 85))
+        wait(lambda: len(windows(pid)) == 2)
+        source = next(h for h in windows(pid) if h != dest)
+        place(source, 780, 80)
+        wait(lambda: moved.name in win32gui.GetWindowText(source))
+        width, height = win32gui.GetClientRect(dest)[2:]
+        samples = [(width * x // 4, height * y // 4) for y in (1, 3) for x in (1, 3)]
+        before = client_frame(dest)
+
+        def highlight():
+            frame = client_frame(dest)
+            return [n for n, p in enumerate(samples) if frame.getpixel(p) != before.getpixel(p)]
+
+        def over(point, quadrants, cancel=True):
+            target = win32gui.ScreenToClient(source, win32gui.ClientToScreen(dest, point))
+
+            def held():
+                check_drop_cursor(source, destination=dest)
+                wait(lambda: highlight() == quadrants)
+
+            drag(source, (75, 16), target, cancel=cancel, held=held)
+            if cancel:
+                wait(lambda: not highlight() and not visible_ghosts())
+                assert set(windows(pid)) == {source, dest}
+
+        over((20, height // 2), [0, 2])
+        over((width // 2, 50), [0, 1])
+        over((width // 2, height - 20), [2, 3])
+        over((width - 20, height // 2), [1, 3])
+        over((width // 2, height // 2), [1, 3], cancel=False)
+        wait(lambda: windows(pid) == [dest] and not visible_ghosts())
+        wait(lambda: pane_count(profile, "Editor") == 2)
+        click(dest, width // 4, height // 2, 1)
+        wait(lambda: stayed.name in win32gui.GetWindowText(dest))
+        click(dest, 3 * width // 4, height // 2, 1)
+        wait(lambda: moved.name in win32gui.GetWindowText(dest))
+        assert moved.read_bytes() == b"moved"
+        ctrl(dest, "S")
+        wait(lambda: moved.read_bytes() == b"Edit moved")
+        ctrl(dest, "Z")
+        ctrl(dest, "S")
+        wait(lambda: moved.read_bytes() == b"moved")
+        assert stayed.read_bytes() == b"stayed"
+        print("PASS: cross-window split previews, Escape, right split, source closure, Save and Undo.")
+
+
 def control_edge(hwnd, left, right):
     from shell import hit
     # Closing and reordering can temporarily put draggable gaps inside the strip.
@@ -867,6 +932,7 @@ def compact_close_buttons(exe, screenshots=None):
         print("PASS: compact hover preserves the drag target and unsaved dot; wide hover still closes.")
 
 if __name__ == "__main__":
+    external_split(Path(sys.argv[1]))
     compact_close_buttons(Path(sys.argv[1]), Path(sys.argv[2]) if len(sys.argv) > 2 else None)
     run(Path(sys.argv[1]), Path(sys.argv[2]) if len(sys.argv) > 2 else None)
     tab_animation(Path(sys.argv[1]))
