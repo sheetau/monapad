@@ -1,6 +1,6 @@
 # Monapad for Windows
 
-Monapad 2.0.0 is a native Rust and GPUI text editor. Additional files passed to the application open in tabs in the running instance for that profile. Ctrl+N opens a new window. Ctrl+Alt+N moves the active tab and its undo history to another window.
+Monapad 2.0.1 is a native Rust and GPUI text editor. Additional files passed to the application open in tabs in the running instance for that profile. Ctrl+N opens a new window. Ctrl+Alt+N moves the active tab and its undo history to another window.
 
 Open Keyboard shortcuts from the main menu or command palette, or press Ctrl+K followed by Ctrl+S. Search for a command or record keystrokes to find its bindings. Use the pencil to change a shortcut, or Edit in JSON to open the underlying keymap.
 

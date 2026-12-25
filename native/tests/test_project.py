@@ -5,12 +5,14 @@ import io
 import json
 from pathlib import Path
 import re
+import tempfile
 import tomllib
 import unittest
 from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 
 from native.check import GUI, main
+from native.installer import package
 
 
 NATIVE = Path(__file__).resolve().parents[1]
@@ -55,6 +57,31 @@ class ProjectTests(unittest.TestCase):
         associations = json.loads((installer / "associations.json").read_bytes())
         icons = {p.stem for p in (installer / "icons").glob("*.ico")}
         self.assertEqual(icons, set(associations) | {"file"})
+
+    def test_release_downloads(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf8")
+        self.assertIn("https://github.com/sheetau/monapad/releases/latest/download/Monapad-Setup.exe", readme)
+
+        # Exercise the real staging logic in CI without requiring NSIS or a Windows build.
+        def compile_once(compiler, script, binary, stage, version):
+            installer = stage / f"Monapad-Setup-{version}.exe"
+            installer.write_bytes(b"fixture installer")
+            return installer
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(package, "OUTPUT", Path(tmp)):
+            binary = Path(tmp) / "Monapad/Monapad.exe"
+            binary.parent.mkdir()
+            binary.touch()
+            with patch.object(package, "compile_installer", side_effect=compile_once) as compiler:
+                with redirect_stdout(io.StringIO()):
+                    package.package("makensis")
+                compiler.assert_called_once()
+            output = Path(tmp) / "installer"
+            versioned, = output.glob("Monapad-Setup-*.exe")
+            self.assertEqual((output / "Monapad-Setup.exe").read_bytes(), versioned.read_bytes())
+            manifest = (output / "latest.yml").read_text(encoding="utf8")
+            self.assertIn(f"path: {versioned.name}\n", manifest)
+            self.assertNotIn("Monapad-Setup.exe", manifest)
 
     def test_document_paths(self):
         guides = ("README.md", "CONTRIBUTING.md", "PRIVACY.md", "native/README.md",

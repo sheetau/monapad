@@ -1,4 +1,4 @@
-"""Create a Windows installer and its updater manifest from the release executable."""
+"""Stage versioned and stable Windows installers with one updater manifest."""
 import argparse
 import base64
 from datetime import datetime, timezone
@@ -14,6 +14,7 @@ import tomllib
 
 SOURCE = Path(__file__).resolve().parent
 OUTPUT = SOURCE.parents[1] / "output"
+DOWNLOAD_NAME = "Monapad-Setup.exe"
 
 
 def nsis_compiler():
@@ -58,6 +59,9 @@ def package(compiler):
     with tempfile.TemporaryDirectory(dir=destination) as tmp:
         stage = Path(tmp)
         installer = compile_installer(compiler, SOURCE / "monapad.nsi", binary, stage, version)
+        # Compile only once. The updater validates the versioned asset name.
+        download = stage / DOWNLOAD_NAME
+        shutil.copyfile(installer, download)
         with installer.open("rb") as handle:
             digest = base64.b64encode(hashlib.file_digest(handle, "sha512").digest()).decode("ascii")
         date = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -67,8 +71,10 @@ def package(compiler):
         metadata = stage / "latest.yml"
         metadata.write_text(manifest, encoding="utf8", newline="\n")
         installer.replace(destination / name)
+        download.replace(destination / DOWNLOAD_NAME)
         metadata.replace(destination / metadata.name)
-    print(destination / name)
+    for asset in (name, DOWNLOAD_NAME, "latest.yml"):
+        print(destination / asset)
 
 
 if __name__ == "__main__":

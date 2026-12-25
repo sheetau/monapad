@@ -20,8 +20,12 @@ def run(seven_zip):
     version = tomllib.loads((native / "Cargo.toml").read_text(encoding="utf8"))["package"]["version"]
     name = f"Monapad-Setup-{version}.exe"
     installer = output / "installer" / name
+    download = installer.with_name("Monapad-Setup.exe")
     manifest = (installer.parent / "latest.yml").read_text(encoding="utf8")
-    checksum = base64.b64encode(digest(installer, "sha512")).decode()
+    expected = digest(installer, "sha512")
+    checksum = base64.b64encode(expected).decode()
+    assert digest(download, "sha512") == expected, "Stable download differs from the update installer"
+    assert f"  - url: {name}\n" in manifest and download.name not in manifest
     assert manifest.count(checksum) == 2 and f"size: {installer.stat().st_size}\n" in manifest
     assert f"version: {version}\n" in manifest and f"path: {name}\n" in manifest
     with tempfile.TemporaryDirectory() as tmp:
@@ -41,7 +45,7 @@ def run(seven_zip):
         for license_name in ("LICENSE-GPL", "LICENSE-APACHE", "LICENSE-DPRINT", "LICENSE-VSCODE-LOC",
                              "LICENSE-FONTS", "LICENSE-IPADIC", "LICENSE-MONAPAD-MIT"):
             assert (extracted / "licenses" / license_name).read_bytes() == (native / license_name).read_bytes()
-    print(f"PASS: {name}, native payload, {len(associations)} association icons, licenses and release checksum.")
+    print(f"PASS: {name} and {download.name} match, native payload, {len(associations)} association icons, licenses and release checksum.")
 
 
 if __name__ == "__main__":

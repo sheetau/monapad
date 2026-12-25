@@ -112,12 +112,18 @@ python native/tests/upgrade.py "C:\Program Files (x86)\NSIS\makensis.exe"
 ```
 
 Adjust executable paths as needed. The packager accepts `--compiler` and
-writes the installer and `latest.yml` under `output/installer/`. The package
-test verifies the actual payload and manifest. The upgrade test uses a
+writes both installers and `latest.yml` under `output/installer/`. The package
+test verifies the actual payload, identical copies and manifest. The upgrade test uses a
 temporary directory and registry key. Add `--legacy-directory <unpacked-1.5.0>`
 to exercise the complete legacy payload and silent relaunch.
 
 Use the package version in [Cargo.toml](../native/Cargo.toml) for the binary,
-installer and manifest. Review the release notes, download links, license
+installer and manifest. Include **both** `Monapad-Setup-<version>.exe` and
+`Monapad-Setup.exe` in every release alongside `latest.yml` and the matching
+source archive. The updater requires the versioned filename. The
+[permanent download](https://github.com/sheetau/monapad/releases/latest/download/Monapad-Setup.exe)
+uses the exact case of the stable copy. Verify both asset digests after publication.
+
+Review the release notes, download links, license
 notices and verification results before publishing. Keep local profiles,
 captures, logs and generated binaries out of source commits.

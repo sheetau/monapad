@@ -8,13 +8,19 @@
   <a href="https://github.com/sheetau/monapad/blob/main/CONTRIBUTING.md">Contributing</a>
 </p>
 
-# Monapad
+<div align="center">
+
+|               | Windows 11 x64                                                                                     |
+| ------------- | -------------------------------------------------------------------------------------------------- |
+| **Installer** | [Monapad-Setup.exe](https://github.com/sheetau/monapad/releases/latest/download/Monapad-Setup.exe) |
+
+</div>
+
+<h1></h1>
 
 **The text editor that thinks like a code editor**
 
 Monapad is a fast Windows text editor for writers, built in Rust with GPUI. Fold a chapter by its heading, keep a second draft open beside it, and edit repeated phrases with multiple cursors. Your document stays in plain text.
-
-**[Download for Windows](https://github.com/sheetau/monapad/releases/latest)**
 
 If Monapad fits your writing workflow, [give it a star](https://github.com/sheetau/monapad).
 
@@ -36,10 +42,6 @@ If Monapad fits your writing workflow, [give it a star](https://github.com/sheet
   <img src="screenshots/monapad_ss_ash.png" alt="Ash" width="49%">
   <img src="screenshots/monapad_ss_ayu.png" alt="Ayu" width="49%">
 </p>
-
-## Downloads
-
-Download **Monapad-Setup-2.0.0.exe** from [Releases](https://github.com/sheetau/monapad/releases/latest). The [Privacy Policy](PRIVACY.md) explains how Monapad stores and shares notes.
 
 ## Shortcuts
 
