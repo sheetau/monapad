@@ -108,23 +108,7 @@ async fn new_window(
                     open_editor(crate::import::library().join(path), cx)?.await?
                 }
                 StartupTab::Draft { draft_copy } => {
-                    let path = crate::import::library().join(draft_copy);
-                    let text = cx
-                        .background_executor()
-                        .spawn(async move { std::fs::read_to_string(path) })
-                        .await?;
-                    let editor = opened
-                        .window
-                        .update(cx, |_, window, cx| {
-                            opened.workspace.update(cx, |ws, cx| {
-                                editor::Editor::new_in_workspace(ws, window, cx)
-                            })
-                        })?
-                        .await?;
-                    opened.window.update(cx, |_, window, cx| {
-                        editor.update(cx, |editor, cx| editor.set_text(text, window, cx))
-                    })?;
-                    Some(editor)
+                    Some(restore_draft(&opened, draft_copy, cx).await?)
                 }
                 StartupTab::Recovered(file) => {
                     let original = open_editor(file.original.clone(), cx)?.await;
@@ -133,7 +117,7 @@ async fn new_window(
                     {
                         Some(editor)
                     } else {
-                        open_editor(crate::import::library().join(file.working_copy), cx)?.await?
+                        Some(restore_draft(&opened, file.working_copy, cx).await?)
                     }
                 }
             };
@@ -163,6 +147,32 @@ async fn new_window(
         .window
         .update(cx, |_, window, _| window.activate_window())?;
     Ok(opened.window)
+}
+
+// When the original or a reliable saved baseline is unavailable, recover the
+// text without making the private backup the destination of a future Save.
+async fn restore_draft(
+    opened: &workspace::OpenResult,
+    draft_copy: PathBuf,
+    cx: &mut gpui::AsyncApp,
+) -> anyhow::Result<Entity<editor::Editor>> {
+    let path = crate::import::library().join(draft_copy);
+    let text = cx
+        .background_executor()
+        .spawn(async move { std::fs::read_to_string(path) })
+        .await?;
+    let editor = opened
+        .window
+        .update(cx, |_, window, cx| {
+            opened.workspace.update(cx, |ws, cx| {
+                editor::Editor::new_in_workspace(ws, window, cx)
+            })
+        })?
+        .await?;
+    opened.window.update(cx, |_, window, cx| {
+        editor.update(cx, |editor, cx| editor.set_text(text, window, cx))
+    })?;
+    Ok(editor)
 }
 
 async fn restore_file(

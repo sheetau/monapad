@@ -50,12 +50,15 @@ def create_fixture(legacy, document, baseline, working):
     sibling = document.with_name("second.txt")
     sibling.write_bytes(b"second pane")
     (blobs / "draft.txt").write_bytes(b"unsaved draft")
+    (blobs / "missing.txt").write_bytes(b"working copy with missing original")
     manifest = {"schemaVersion": 1, "revision": 1, "windows": [{
         "id": "main", "activeTabId": "tab-1",
         "editorLayout": {"primaryTabId": "tab-1", "split": {"tabId": "tab-2", "side": "right"},
                          "ratios": {"left": 0.7, "top": 0.5}},
         "tabs": [tab, {"id": "tab-2", "kind": "file", "path": str(sibling)},
-                 {"id": "tab-3", "kind": "draft", "dirty": True, "contentRef": "content/draft.txt"}],
+                 {"id": "tab-3", "kind": "draft", "dirty": True, "contentRef": "content/draft.txt"},
+                 {"id": "tab-4", "kind": "file", "dirty": True, "path": str(document.with_name("lost.txt")),
+                  "name": "lost.txt", "contentRef": "content/missing.txt"}],
     }]}
     write_json(session / "manifest-1.json", manifest)
     corrupt = deepcopy(manifest)
@@ -87,13 +90,15 @@ def has_split_and_draft(profile):
                                "HAVING count(*) = 2 AND sum(pinned_count) = 1").fetchone()
             draft = db.execute("SELECT 1 FROM editors WHERE buffer_path IS NULL AND contents = ?",
                                ("unsaved draft",)).fetchone()
+            missing = db.execute("SELECT 1 FROM editors WHERE buffer_path IS NULL AND contents = ?",
+                                 ("working copy with missing original",)).fetchone()
             proportions = [json.loads(value) for (value,) in db.execute(
                 "SELECT flexes FROM pane_groups WHERE flexes IS NOT NULL")]
             overrides = [json.loads(value) for (value,) in db.execute(
                 "SELECT view_options FROM editors WHERE view_options IS NOT NULL")]
             imported_zoom = any(isinstance(view, dict) and view.get("wrap") == "none"
                                 and abs(view["zoom"] * 15 - 17) < 0.01 for view in overrides)
-            if (split and draft and imported_zoom
+            if (split and draft and missing and imported_zoom
                     and any(len(f) == 2 and abs(f[0] / sum(f) - 0.7) < 0.001 for f in proportions)):
                 return True
     return False
@@ -162,5 +167,39 @@ def run(exe):
         print("PASS: three-way merge after restart includes both edits and writes disk only on Save.")
 
 
+def recovery_history(exe):
+    with tempfile.TemporaryDirectory() as tmp, DesktopJob(windows=1, timeout=35) as job:
+        root = Path(tmp)
+        profile = root / "profile"
+        library = profile / "Library"
+        (library / "Notes").mkdir(parents=True)
+        backup = library / "Recovery/Discarded/Needle.txt"
+        backup.parent.mkdir(parents=True)
+        backup.write_bytes(b"private recovery")
+        ordinary = root / "NeedleOriginal.txt"
+        ordinary.write_bytes(b"ordinary")
+        history = library / "recent-documents.json"
+        write_json(history, [str(backup), str(ordinary)])
+        seed = root / "seed.txt"
+        seed.write_bytes(b"seed")
+        # An older session may even have the recovery source open in another tab.
+        _, pid = job.start(exe, [backup, seed], profile)
+        wait(lambda: windows(pid) and seed.name in win32gui.GetWindowText(windows(pid)[0]))
+        hwnd = windows(pid)[0]
+        wait_for_editor(hwnd, root)
+        wait(lambda: str(seed) in json.loads(history.read_bytes()))
+        assert str(backup) not in json.loads(history.read_bytes())
+        ctrl(hwnd, "P")
+        time.sleep(.3)
+        type_text(hwnd, "Needle")
+        time.sleep(.25)
+        press(hwnd, key.VK_RETURN)
+        wait(lambda: ordinary.name in win32gui.GetWindowText(hwnd))
+        assert backup.read_bytes() == b"private recovery"
+        print("PASS: Ctrl+P skips recovery sources in existing history and open tabs, "
+              "and still finds ordinary documents.")
+
+
 if __name__ == "__main__":
+    recovery_history(Path(sys.argv[1]))
     run(Path(sys.argv[1]))

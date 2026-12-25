@@ -4,37 +4,35 @@
      preview_item_id: Option<EntityId>,
      last_focus_handle_by_item: HashMap<EntityId, WeakFocusHandle>,
      nav_history: NavHistory,
-+    discarded_paths: HashMap<EntityId, (ProjectPath, PathBuf)>,
++    discarded_paths: HashMap<EntityId, PathBuf>,
      toolbar: Entity<Toolbar>,
      pub(crate) workspace: WeakEntity<Workspace>,
      project: WeakEntity<Project>,
-@@ -539,6 +540,34 @@
+@@ -539,6 +540,32 @@
      Unpin,
  }
  
 +/// A host may persist an unsaved draft before the user discards it.
-+pub struct BeforeDiscard(pub fn(&dyn ItemHandle, &mut App) -> Task<Result<Option<PathBuf>>>);
-+impl gpui::Global for BeforeDiscard {}
++pub struct DraftRecovery {
++    pub preserve: fn(&dyn ItemHandle, &mut App) -> Task<Result<Option<PathBuf>>>,
++    pub reopen: fn(PathBuf, Entity<Project>, Entity<Pane>, usize, &mut Window, &mut App) -> Task<Result<()>>,
++}
++impl gpui::Global for DraftRecovery {}
 +
 +async fn preserve_discarded_item(
 +    item: &dyn ItemHandle,
-+    project: &Entity<Project>,
 +    pane: &Entity<Pane>,
 +    cx: &mut AsyncWindowContext,
 +) -> Result<()> {
 +    let task = cx.update(|_, cx| {
-+        let callback = cx.try_global::<BeforeDiscard>()?.0;
++        let callback = cx.try_global::<DraftRecovery>()?.preserve;
 +        Some(callback(item, cx))
 +    })?;
 +    if let Some(task) = task
 +        && let Some(absolute) = task.await?
 +    {
-+        let (tree, path) = project
-+            .update(cx, |project, cx| project.find_or_create_worktree(&absolute, false, cx))
-+            .await?;
-+        let worktree_id = tree.read_with(cx, |tree, _| tree.id());
 +        pane.update(cx, |pane, _| {
-+            pane.discarded_paths.insert(item.item_id(), (ProjectPath { worktree_id, path }, absolute));
++            pane.discarded_paths.insert(item.item_id(), absolute);
 +        });
 +    }
 +    Ok(())
@@ -43,7 +41,7 @@
  impl Pane {
      pub fn new(
          workspace: WeakEntity<Workspace>,
-@@ -580,6 +609,7 @@
+@@ -580,6 +607,7 @@
              max_tabs,
              use_max_tabs,
              last_focus_handle_by_item: Default::default(),
@@ -51,16 +49,18 @@
              nav_history: NavHistory(Arc::new(Mutex::new(NavHistoryState {
                  mode: NavigationMode::Normal,
                  backward_stack: Default::default(),
-@@ -2217,6 +2247,12 @@
+@@ -2217,6 +2245,14 @@
                  .lock()
                  .paths_by_item
                  .insert(item.item_id(), (path, abs_path));
-+        } else if let Some((path, absolute)) = self.discarded_paths.remove(&item.item_id()) {
-+            self.nav_history
-+                .0
-+                .lock()
-+                .paths_by_item
-+                .insert(item.item_id(), (path, Some(absolute)));
++        } else if let Some(path) = self.discarded_paths.remove(&item.item_id()) {
++            // A draft belongs only to the closed-tab stack, never to project history.
++            let mut history = self.nav_history.0.lock();
++            if let Some(entry) = history.closed_stack.back_mut()
++                && entry.item.id() == item.item_id()
++            {
++                entry.discarded_draft = Some(path);
++            }
          } else {
              self.nav_history
                  .0
@@ -68,7 +68,7 @@
  
          let path_style = project.read_with(cx, |project, cx| project.path_style(cx));
          if save_intent == SaveIntent::Skip {
-+            preserve_discarded_item(item, &project, &pane, cx).await?;
++            preserve_discarded_item(item, &pane, cx).await?;
              let is_saveable_singleton = cx.update(|_window, cx| {
                  item.can_save(cx) && item.buffer_kind(cx) == ItemBufferKind::Singleton
              })?;
@@ -76,7 +76,7 @@
                          match answer {
                              Ok(0) => {}
                              Ok(1) => {
-+                                preserve_discarded_item(item, &project, &pane, cx).await?;
++                                preserve_discarded_item(item, &pane, cx).await?;
                                  // Don't save this file - reload from disk to discard changes
                                  pane.update_in(cx, |pane, _, cx| {
                                      if pane.is_tab_pinned(item_ix) && !item.can_save(cx) {

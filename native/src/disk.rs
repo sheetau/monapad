@@ -31,6 +31,7 @@ pub fn can_merge(buffer: &Buffer) -> bool {
 
 #[derive(Clone, Copy, Default)]
 pub struct DiskActions {
+    pub missing: bool,
     pub comparing: bool,
     pub compare: bool,
     pub merge: bool,
@@ -51,10 +52,23 @@ impl DiskActions {
 
     pub fn for_buffer(buffer: &Buffer, comparing: bool) -> Self {
         Self {
+            missing: buffer
+                .file()
+                .is_some_and(|file| file.disk_state().is_deleted()),
             comparing,
             compare: comparing || on_disk(buffer),
             merge: can_merge(buffer),
             reload: on_disk(buffer),
+        }
+    }
+
+    pub fn warning_label(self, conflict: bool) -> Option<&'static str> {
+        if self.missing {
+            Some("statusBar.fileNotFound")
+        } else if conflict {
+            Some("statusBar.externalModified")
+        } else {
+            None
         }
     }
     pub fn compare_label(self) -> &'static str {
@@ -104,19 +118,6 @@ impl DiskActions {
     }
 }
 
-pub fn warning_label(buffer: &Buffer, visible_conflict: bool) -> Option<&'static str> {
-    if buffer
-        .file()
-        .is_some_and(|file| file.disk_state().is_deleted())
-    {
-        Some("statusBar.fileNotFound")
-    } else if visible_conflict {
-        Some("statusBar.externalModified")
-    } else {
-        None
-    }
-}
-
 pub fn warning_menu(
     actions: DiskActions,
     warning: &'static str,
@@ -137,7 +138,21 @@ pub fn warning_menu(
         .menu(move |window, cx| {
             let focus = focus_target(window, cx)?;
             Some(ContextMenu::build(window, cx, |menu, _, _| {
-                actions.add_to_menu(menu.context(focus))
+                let menu = menu.context(focus);
+                if actions.missing {
+                    // Use normal save actions so a reappearing file still gets
+                    // the workspace's conflict checks and encoding handling.
+                    menu.action(
+                        label("menu.save"),
+                        Box::new(workspace::Save { save_intent: None }),
+                    )
+                    .action(label("menu.saveAs"), Box::new(workspace::SaveAs))
+                    .when(actions.comparing, |menu| {
+                        menu.action(label("external.closeDiff"), Box::new(CompareWithDisk))
+                    })
+                } else {
+                    actions.add_to_menu(menu)
+                }
             }))
         })
 }

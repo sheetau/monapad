@@ -13,6 +13,34 @@ const FILE: &str = "recent-documents.json";
 struct History(Vec<PathBuf>);
 impl Global for History {}
 
+pub fn include_document(path: &Path) -> bool {
+    outside_recovery(path, &crate::import::library().join("Recovery"))
+}
+
+fn outside_recovery(path: &Path, recovery: &Path) -> bool {
+    // Windows history can contain different casing and extended-length paths.
+    let path = util::paths::SanitizedPath::new(path).as_path();
+    let normalized;
+    let path = if path
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
+        normalized = util::paths::normalize_path(path);
+        normalized.as_path()
+    } else {
+        path
+    };
+    let mut parts = path.components();
+    !util::paths::SanitizedPath::new(recovery)
+        .as_path()
+        .components()
+        .all(|expected| {
+            parts
+                .next()
+                .is_some_and(|part| part.as_os_str().eq_ignore_ascii_case(expected.as_os_str()))
+        })
+}
+
 pub fn import(
     root: &Path,
     values: &crate::legacy_settings::Values,
@@ -33,6 +61,7 @@ pub fn import(
                 .filter(|p| p.is_absolute())
         };
         if let Some(path) = path
+            && include_document(&root.join(&path))
             && !paths.contains(&path)
         {
             paths.push(path);
@@ -55,8 +84,9 @@ pub fn initialize(cx: &mut App) {
     cx.set_global(History(
         paths
             .into_iter()
-            .take(LIMIT)
             .map(|p| library.join(p))
+            .filter(|path| include_document(path))
+            .take(LIMIT)
             .collect(),
     ));
 }
@@ -89,6 +119,9 @@ pub fn record(workspace: &Workspace, cx: &mut App) {
     else {
         return;
     };
+    if !include_document(&path) {
+        return;
+    }
     let history = &mut cx.global_mut::<History>().0;
     if history.first() == Some(&path) {
         return;
@@ -121,4 +154,24 @@ pub fn install(ws: &mut Workspace) {
 
 pub fn paths(cx: &App) -> Vec<PathBuf> {
     cx.global::<History>().0.clone()
+}
+
+#[test]
+fn only_private_recovery_paths_are_excluded() {
+    let root = Path::new(r"C:\profile\Library\Recovery");
+    for name in [
+        r"c:\PROFILE\Library\Recovery\Discarded\old.txt",
+        r"\\?\C:\profile\Library\Recovery\Window 1\draft.txt",
+        r"C:\profile\Library\Recovery",
+        r"C:\profile\Library\Notes\..\Recovery\old.txt",
+    ] {
+        assert!(!outside_recovery(Path::new(name), root));
+    }
+    for name in [
+        r"C:\profile\Library\Recovery Notes\mine.txt",
+        r"C:\profile\Library\Notes\Recovery\mine.txt",
+        r"C:\other\Library\Recovery\mine.txt",
+    ] {
+        assert!(outside_recovery(Path::new(name), root));
+    }
 }

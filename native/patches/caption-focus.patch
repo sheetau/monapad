@@ -1,0 +1,14 @@
+--- a/crates/gpui_windows/src/events.rs
++++ b/crates/gpui_windows/src/events.rs
+@@ -1081,6 +1081,11 @@
+         wparam: WPARAM,
+         lparam: LPARAM,
+     ) -> Option<isize> {
++        // Let DefWindowProc own the caption gesture. Dispatching it as a client
++        // mouse press also transfers keyboard focus to the workspace behind it.
++        if button == MouseButton::Left && wparam.0 as u32 == HTCAPTION {
++            return None;
++        }
+         if let Some(mut func) = self.state.callbacks.input.take() {
+             let scale_factor = self.state.scale_factor.get();
+             let mut cursor_point = POINT {

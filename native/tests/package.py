@@ -35,7 +35,8 @@ def run(seven_zip):
         }
         assert digest(extracted / "$PLUGINSDIR/retire-electron.exe", "sha256") == digest(output / "installer-tools/retire-electron.exe", "sha256")
         associations = json.loads((native / "installer/associations.json").read_bytes())
-        assert {p.stem for p in (extracted / "icons").glob("*.ico")} == set(associations)
+        assert {p.stem for p in (extracted / "icons").glob("*.ico")} == set(associations) | {"file"}
+        assert (extracted / "icons/file.ico").read_bytes() == (native / "installer/icons/env.ico").read_bytes()
         assert digest(extracted / "Monapad.exe", "sha256") == digest(output / "Monapad/Monapad.exe", "sha256")
         for license_name in ("LICENSE-GPL", "LICENSE-APACHE", "LICENSE-DPRINT", "LICENSE-VSCODE-LOC",
                              "LICENSE-FONTS", "LICENSE-IPADIC", "LICENSE-MONAPAD-MIT"):

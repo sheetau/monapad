@@ -1,19 +1,60 @@
 use anyhow::{Result, ensure};
 use editor::Editor;
-use gpui::{App, AppContext, Task};
+use gpui::{App, AppContext, Entity, Task, Window};
 use std::{
     fs,
     path::{Path, PathBuf},
     sync::Mutex,
 };
-use workspace::{ItemHandle, pane::BeforeDiscard};
+use workspace::{ItemHandle, Pane, pane::DraftRecovery};
 
 const MAX_DRAFT: u64 = 64 * 1024 * 1024;
 const MAX_DISCARDS: u64 = 1024 * 1024 * 1024;
 static WRITER: Mutex<()> = Mutex::new(());
 
 pub fn install(cx: &mut App) {
-    cx.set_global(BeforeDiscard(protect_draft));
+    cx.set_global(DraftRecovery {
+        preserve: protect_draft,
+        reopen: reopen_draft,
+    });
+}
+
+// The reopened draft gets its own session record. Ctrl+S must never overwrite
+// the recovery copy and Undo must not remove the restored contents.
+fn reopen_draft(
+    path: PathBuf,
+    project: Entity<project::Project>,
+    pane: Entity<Pane>,
+    index: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> Task<Result<()>> {
+    window.spawn(cx, async move |cx| {
+        let text = cx
+            .background_spawn(async move { fs::read_to_string(path) })
+            .await?;
+        let buffer = project
+            .update(cx, |project, cx| project.create_buffer(None, true, cx))
+            .await?;
+        buffer.update(cx, |buffer, cx| {
+            buffer.set_content_language_detection_enabled(true);
+            buffer.set_text(text, cx);
+            if let Some(entry) = buffer.peek_undo_stack() {
+                buffer.forget_transaction(entry.transaction_id());
+            }
+        });
+        pane.update_in(cx, |pane, window, cx| {
+            let editor = cx.new(|cx| Editor::for_buffer(buffer, Some(project), window, cx));
+            pane.add_item(
+                Box::new(editor),
+                true,
+                true,
+                Some(index.max(pane.pinned_count())),
+                window,
+                cx,
+            );
+        })
+    })
 }
 
 fn protect_draft(item: &dyn ItemHandle, cx: &mut App) -> Task<Result<Option<PathBuf>>> {

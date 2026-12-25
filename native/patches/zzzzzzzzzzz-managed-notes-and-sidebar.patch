@@ -93,7 +93,7 @@
 +        }
          let path_style = project.read_with(cx, |project, cx| project.path_style(cx));
          if save_intent == SaveIntent::Skip {
-             preserve_discarded_item(item, &project, &pane, cx).await?;
+             preserve_discarded_item(item, &pane, cx).await?;
 --- a/crates/workspace/src/workspace.rs
 +++ b/crates/workspace/src/workspace.rs
 @@ -4098,6 +4098,18 @@

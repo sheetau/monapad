@@ -91,6 +91,10 @@ def run_wizard(setup, profile, launch, *, updating=False):
                 if label and (not labels or labels[-1] != label):
                     if updating and label.replace("&", "") in {"Close", "Finish"}:
                         return True  # The update must exit without another click.
+                    # The wizard may change pages between EnumChildWindows and
+                    # reading IDOK. Inspect the checkbox before pressing Finish.
+                    if label.replace("&", "") == "Finish" and not saw_checkbox:
+                        return True
                     labels.append(label)
                     print(f"Wizard: {label}", flush=True)
                     win32gui.PostMessage(button, win32con.BM_CLICK, 0, 0)
@@ -184,6 +188,15 @@ def run(compiler, legacy_directory=None):
                                 winreg.KEY_READ | VIEW) as key:
                 command = winreg.QueryValueEx(key, None)[0]
                 assert command == f'"{target / "Monapad.exe"}" "%1"'
+            fallback = prefix + r"\Classes\Applications\Monapad.exe"
+            for subkey, expected in [
+                (fallback + r"\shell\open\command", command),
+                (fallback + r"\DefaultIcon", f'"{target / "icons/file.ico"}",0'),
+                (prefix + r"\Classes\Monapad.txt\DefaultIcon", f'"{target / "icons/txt.ico"}",0'),
+            ]:
+                with winreg.OpenKey(REGISTRY, subkey, 0, winreg.KEY_READ | VIEW) as key:
+                    assert winreg.QueryValueEx(key, None)[0] == expected
+            assert digest(target / "icons/file.ico") == digest(NATIVE / "installer/icons/env.ico")
             with DesktopJob(timeout=30, windows=2) as job:
                 handle, _ = job.start(target / "Uninstall Monapad.exe",
                                       ["/S", "/CurrentUser"], root / "profile")
@@ -195,6 +208,11 @@ def run(compiler, legacy_directory=None):
                 assert job.counts()[0] == 0
                 handle.Close()
             assert set(target.iterdir()) == {user_file, modified} and user_file.read_bytes() == b"preserve"
+            try:
+                with winreg.OpenKey(REGISTRY, fallback, 0, winreg.KEY_READ | VIEW):
+                    raise AssertionError("Application registration survived uninstall")
+            except FileNotFoundError:
+                pass
             assert not fresh.exists()
             run_wizard(setup, root / "profile", launch=False)
             assert (fresh / "Monapad.exe").is_file()

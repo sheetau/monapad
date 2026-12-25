@@ -35,3 +35,14 @@
                  if !was_dirty && matches!(new_state, DiskState::Present { .. }) {
                      cx.emit(BufferEvent::ReloadNeeded)
                  }
+@@ -2517,7 +2538,9 @@
+             return true;
+         }
+         match self.file.as_ref().map(|f| f.disk_state()) {
+-            Some(DiskState::New) | Some(DiskState::Deleted) => {
++            // An empty working copy can be a deliberate edit of a deleted file.
++            // Keep it dirty so a later recreation cannot silently replace it.
++            Some(DiskState::New) => {
+                 !self.is_empty() && self.has_unsaved_edits()
+             }
+             _ => self.has_unsaved_edits(),

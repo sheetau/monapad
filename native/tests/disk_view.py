@@ -280,6 +280,67 @@ def external_convergence(exe):
         print("PASS: disk and editor convergence clear both indicators without a write; Undo, BOM, EOL, older replacements and deletion stay distinct.")
 
 
+def deleted_document(exe):
+    from shell import client_frame
+    from windows_job import TemporaryProfileDirectory
+
+    with TemporaryProfileDirectory() as tmp, DesktopJob(windows=2, timeout=45) as job:
+        root = Path(tmp)
+        profile = root / "profile"
+        config = profile / "config"
+        config.mkdir(parents=True)
+        (config / "language").write_text("en-US", encoding="utf8")
+        (config / "settings.json").write_text(json.dumps({
+            "theme": "Monapad Dark", "ensure_final_newline_on_save": False,
+        }), encoding="utf8")
+        doc = root / "missing.txt"
+        base = b"\xef\xbb\xbfone\r\ntwo"
+        doc.write_bytes(base)
+        _, pid = job.start(exe, [doc], profile)
+        wait(lambda: windows(pid) and doc.name in win32gui.GetWindowText(windows(pid)[0]))
+        hwnd = windows(pid)[0]
+        wait_for_editor(hwnd, root)
+        scale = ctypes.windll.user32.GetDpiForWindow(hwnd) / 96
+
+        def missing():
+            # The filename itself is amber only while the file is absent.
+            box = tuple(round(v * scale) for v in (58, 9, 130, 25))
+            return sum(1 for r, g, b in client_frame(hwnd).crop(box).getdata()
+                       if r > 180 and g > 135 and b < 100) > 5
+
+        doc.unlink()
+        wait(missing)
+        ctrl(hwnd, "S")
+        wait(lambda: doc.exists() and doc.read_bytes() == base and not missing())
+        ctrl(hwnd, key.VK_END)
+        type_text(hwnd, "-edited")
+        moved = root / "elsewhere.txt"
+        doc.rename(moved)
+        wait(missing)
+        click(hwnd, 43, 17, scale)
+        click(hwnd, 85, 44, scale)
+        wait(lambda: doc.exists() and doc.read_bytes() == base + b"-edited" and not missing())
+        assert moved.read_bytes() == base
+        ctrl(hwnd, "A")
+        press(hwnd, key.VK_DELETE)
+        doc.unlink()
+        wait(missing)
+        doc.write_bytes(base + b"-external")
+        wait(lambda: not missing())
+        ctrl(hwnd, "S")
+        wait(lambda: dialog_button(pid, "Overwrite"))
+        win32gui.PostMessage(dialog_button(pid, "Cancel"), key.BM_CLICK, 0, 0)
+        wait(lambda: not dialog_button(pid, "Cancel"))
+        assert doc.read_bytes() == base + b"-external"
+        doc.write_bytes(base + b"-edited")
+        time.sleep(.5)
+        type_text(hwnd, "replacement")
+        ctrl(hwnd, "S")
+        wait(lambda: doc.read_bytes() == b"\xef\xbb\xbfreplacement")
+        print("PASS: deleted originals and renamed dirty files recreate at the original path. "
+              "Empty edits survive deletion, conflict cancellation and restoration of the saved version.")
+
+
 def comparison_menus(exe, frames):
     with tempfile.TemporaryDirectory() as tmp, DesktopJob(windows=2) as job:
         root = Path(tmp)
@@ -575,6 +636,7 @@ def independent_windows(exe):
 
 
 if __name__ == "__main__":
+    deleted_document(Path(sys.argv[1]))
     external_convergence(Path(sys.argv[1]))
     run(Path(sys.argv[1]), Path(sys.argv[2]) if len(sys.argv) > 2 else None)
     comparison_menus(Path(sys.argv[1]), Path(sys.argv[2]) if len(sys.argv) > 2 else None)

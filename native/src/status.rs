@@ -1,5 +1,6 @@
 use gpui::{App, Context, Entity, Focusable, Subscription, Window};
 use language::Buffer;
+use std::time::{Duration, Instant};
 use ui::{ContextMenu, IconButton, PopoverMenu, Tooltip, prelude::*};
 use workspace::StatusItemView;
 
@@ -16,11 +17,79 @@ pub(crate) fn status_text(cx: &App) -> gpui::Div {
 
 #[derive(Default)]
 pub struct DocumentStatus {
+    backup: BackupIndicator,
     comparing: bool,
     editor: Option<Entity<editor::Editor>>,
     buffer: Option<Entity<Buffer>>,
     editor_observation: Option<Subscription>,
     observation: Option<Subscription>,
+    edits: Option<Subscription>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Backup {
+    #[default]
+    Pending,
+    Saved,
+    Failed,
+}
+
+impl Backup {
+    fn color(self) -> Color {
+        match self {
+            Self::Pending => Color::Muted,
+            Self::Saved => Color::Success,
+            Self::Failed => Color::Warning,
+        }
+    }
+}
+
+#[derive(Default)]
+struct BackupIndicator {
+    visible: Backup,
+    target: Backup,
+    debounce: Option<gpui::Task<()>>,
+    fade: Option<(Backup, Instant)>,
+}
+
+impl BackupIndicator {
+    fn color(
+        &mut self,
+        state: Backup,
+        window: &mut Window,
+        cx: &mut Context<DocumentStatus>,
+    ) -> Color {
+        // A revision usually goes from pending to saved in one short burst.
+        // Dropping the old timer cancels the change without delaying any writes.
+        if state != self.target {
+            self.target = state;
+            self.debounce = (state != self.visible).then(|| {
+                cx.spawn(async move |status, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(650))
+                        .await;
+                    let _ = status.update(cx, |status, cx| {
+                        let icon = &mut status.backup;
+                        icon.fade = Some((icon.visible, Instant::now()));
+                        icon.visible = state;
+                        cx.notify();
+                    });
+                })
+            });
+        }
+        let color = self.visible.color();
+        if let Some((from, start)) = self.fade {
+            let t = start.elapsed().as_secs_f32() / 0.22;
+            if t < 1.0 {
+                window.request_animation_frame();
+                let mut to = color.color(cx);
+                to.a = t * t * (3. - 2. * t);
+                return Color::Custom(from.color().color(cx).blend(to));
+            }
+            self.fade = None;
+        }
+        color
+    }
 }
 
 impl StatusItemView for DocumentStatus {
@@ -42,13 +111,28 @@ impl StatusItemView for DocumentStatus {
         let comparison =
             item.and_then(|item| item.downcast::<git_ui_core::file_diff_view::FileDiffView>());
         self.comparing = comparison.is_some();
-        self.buffer = comparison
+        let buffer = comparison
             .map(|view| view.read(cx).buffers().1.clone())
             .or_else(|| {
                 self.editor
                     .as_ref()
                     .and_then(|editor| editor.read(cx).buffer().read(cx).as_singleton())
             });
+        if buffer != self.buffer {
+            self.backup = BackupIndicator::default();
+        }
+        self.buffer = buffer;
+        self.edits = self.buffer.as_ref().map(|buffer| {
+            cx.subscribe(buffer, |status, _, event, cx| {
+                if matches!(event, language::BufferEvent::Edited { .. }) {
+                    // Continuous typing can leave several revisions pending in
+                    // a row. Start the quiet period again even in that case.
+                    status.backup.debounce.take();
+                    status.backup.target = status.backup.visible;
+                    cx.notify();
+                }
+            })
+        });
         self.observation = self
             .buffer
             .as_ref()
@@ -188,7 +272,7 @@ impl Render for DocumentStatus {
                     compare_focus.dispatch_action(&crate::disk::CompareWithDisk, w, cx)
                 }),
         );
-        if let Some(warning) = crate::disk::warning_label(buffer, conflict) {
+        if let Some(warning) = actions.warning_label(conflict) {
             row = row.child(crate::disk::warning_menu(
                 actions,
                 warning,
@@ -245,15 +329,16 @@ impl Render for DocumentStatus {
                 .and_then(|f| f.as_local())
                 .is_some_and(|f| f.abs_path(cx).starts_with(crate::import::notes()))
         {
-            let (status, color) = match self
+            let (status, state) = match self
                 .editor
                 .as_ref()
                 .and_then(|editor| editor.read(cx).recovery_write_result(buffer))
             {
-                Some(true) => ("statusBar.backupSaved", Color::Success),
-                Some(false) => ("statusBar.backupMissing", Color::Warning),
-                None => ("statusBar.backupPending", Color::Muted),
+                Some(true) => ("statusBar.backupSaved", Backup::Saved),
+                Some(false) => ("statusBar.backupMissing", Backup::Failed),
+                None => ("statusBar.backupPending", Backup::Pending),
             };
+            let color = self.backup.color(state, window, cx);
             row = row.child(
                 div()
                     .id("draft-backup")
@@ -264,6 +349,8 @@ impl Render for DocumentStatus {
                             .color(color),
                     ),
             );
+        } else {
+            self.backup = BackupIndicator::default();
         }
         if let Some(keys) = window
             .pending_input_keystrokes()

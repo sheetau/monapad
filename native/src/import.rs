@@ -386,12 +386,10 @@ fn import_session(
                             let contents = String::from_utf8(text)?;
                             let note = crate::writing::write_note(&root.join("Notes"), &contents)?;
                             Some(StartupTab::File(note.strip_prefix(root)?.to_owned()))
-                        } else if untitled {
+                        } else {
                             Some(StartupTab::Draft {
                                 draft_copy: working_copy,
                             })
-                        } else {
-                            Some(StartupTab::File(working_copy))
                         }
                     }
                 } else {

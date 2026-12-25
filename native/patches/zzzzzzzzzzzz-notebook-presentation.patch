@@ -1,6 +1,6 @@
 --- a/crates/file_finder/src/file_finder.rs
 +++ b/crates/file_finder/src/file_finder.rs
-@@ -63,6 +63,20 @@
+@@ -63,6 +63,21 @@
      ]
  );
  
@@ -14,6 +14,7 @@
 +pub struct LocalDocumentSource {
 +    pub load: fn(&Project, &App) -> Task<LocalDocuments>,
 +    pub directory: fn(&Path) -> Option<String>,
++    pub include: fn(&Path) -> bool,
 +    pub note_icon: IconName,
 +}
 +impl gpui::Global for LocalDocumentSource {}
@@ -21,7 +22,7 @@
  impl ModalView for FileFinder {}
  
  pub struct FileFinder {
-@@ -128,6 +142,7 @@
+@@ -128,6 +143,7 @@
              Some(FoundPath::new(project_path, abs_path))
          });
  
@@ -29,7 +30,7 @@
          let history_items = workspace
              .recent_navigation_history(Some(MAX_RECENT_SELECTIONS), cx)
              .into_iter()
-@@ -139,13 +154,14 @@
+@@ -139,13 +155,14 @@
              .collect::<Vec<_>>();
          cx.spawn_in(window, async move |workspace, cx| {
              let history_items = join_all(history_items).await.into_iter().flatten();
@@ -45,7 +46,7 @@
                              cx.entity().downgrade(),
                              weak_workspace,
                              project,
-@@ -157,6 +173,7 @@
+@@ -157,6 +174,7 @@
                              cx,
                          );
  
@@ -53,7 +54,7 @@
                          FileFinder::new(delegate, seed_query, window, cx)
                      });
                  })
-@@ -399,6 +416,7 @@
+@@ -399,6 +417,7 @@
  }
  
  pub struct FileFinderDelegate {
@@ -61,7 +62,7 @@
      file_finder: WeakEntity<FileFinder>,
      workspace: WeakEntity<Workspace>,
      project: Entity<Project>,
-@@ -1094,6 +1112,7 @@
+@@ -1094,6 +1113,7 @@
              cancel_flag: Arc::new(AtomicBool::new(false)),
              search_in_flight: Arc::new(AtomicBool::new(false)),
              history_items,
@@ -69,11 +70,17 @@
              history_refresh: Task::ready(()),
              separate_history,
              first_update: true,
-@@ -1383,6 +1402,27 @@
+@@ -1383,6 +1403,33 @@
          })
      }
  
 +    fn add_local_matches(&mut self, query: &str, cx: &App) {
++        // Filter native history, project search and absolute paths as well as host history.
++        if let Some(source) = cx.try_global::<LocalDocumentSource>() {
++            self.matches.matches.retain(|entry| {
++                entry.abs_path(&self.project, cx).is_none_or(|path| (source.include)(&path))
++            });
++        }
 +        let docs = &self.local_documents;
 +        if docs.history.is_empty() && docs.notes.is_empty() { return; }
 +        let needle = query.to_lowercase();
@@ -97,7 +104,7 @@
      fn set_search_matches(
          &mut self,
          search_id: usize,
-@@ -1426,6 +1466,8 @@
+@@ -1426,6 +1473,8 @@
                  extend_old_matches,
                  path_style,
              );
@@ -106,7 +113,7 @@
  
              // Add channel matches
              if let Some(channel_store) = &self.channel_store {
-@@ -2241,6 +2283,7 @@
+@@ -2241,6 +2290,7 @@
                      path_style,
                  );
  
@@ -114,7 +121,7 @@
                  self.first_update = false;
                  self.selected_index = 0;
              }
-@@ -2465,9 +2508,24 @@
+@@ -2465,9 +2515,24 @@
  
          let path_match = self.matches.get(ix)?;
  

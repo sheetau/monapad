@@ -83,6 +83,9 @@ def wait_for_editor(hwnd, folder):
 
 
 def run(exe):
+    from notes import draft_contains, save_dialog
+    from shell import hit
+
     with TemporaryProfileDirectory() as tmp, DesktopJob(timeout=50, windows=3) as job:
         root = Path(tmp)
         profile = root / "profile"
@@ -93,11 +96,24 @@ def run(exe):
         wait(lambda: any(doc.name in win32gui.GetWindowText(h) for h in windows(pid)))
         first = windows(pid)[0]
         wait_for_editor(first, root)
+        # Simulate the native caption move loop on the private desktop. Do not
+        # click in the editor again before typing at the original caret.
+        scale = user32.GetDpiForWindow(first) / 96
+        x = win32gui.GetClientRect(first)[2] - round(175 * scale)
+        y = round(16 * scale)
+        assert hit(first, x, y) == key.HTCAPTION
+        sx, sy = win32gui.ClientToScreen(first, (x, y))
+        point = win32api.MAKELONG(sx, sy)
+        win32gui.PostMessage(first, key.WM_NCLBUTTONDOWN, key.HTCAPTION, point)
+        time.sleep(.1)
+        win32gui.PostMessage(first, key.WM_MOUSEMOVE, key.MK_LBUTTON, win32api.MAKELONG(x + 30, y + 20))
+        win32gui.PostMessage(first, key.WM_LBUTTONUP, 0, win32api.MAKELONG(x + 30, y + 20))
+        time.sleep(.15)
         type_text(first, "編集")
         ctrl(first, "S")
         edited = original[:3] + "編集".encode() + original[3:]
         wait(lambda: doc.read_bytes() == edited)
-        print("PASS: UTF-8 BOM, CRLF, trailing whitespace and no final newline survive Save.", flush=True)
+        print("PASS: caption drag retains editor focus. BOM, CRLF, trailing spaces and EOF survive Save.", flush=True)
         # Split copies the view of the same Zed buffer. Verify edits and Undo across the split.
         ctrl(first, 0xdc)
         time.sleep(0.25)
@@ -149,18 +165,85 @@ def run(exe):
         wait(lambda: discarded.exists() and discarded.read_text(encoding="utf8") == "破棄した下書き")
         print("PASS: closing a dirty draft through the native discard dialog keeps a recovery copy.", flush=True)
         wait(lambda: not dialog_button(pid, "Don't Save"))
+        ctrl(second, "P")
+        time.sleep(.25)
+        type_text(second, discarded.stem)
+        time.sleep(.25)
+        press(second, key.VK_RETURN)
+        time.sleep(.25)
+        assert discarded.name not in win32gui.GetWindowText(second)
+        press(second, key.VK_ESCAPE)
         ctrl(second, "T", key.VK_SHIFT, key.VK_LSHIFT)
-        wait(lambda: discarded.name in win32gui.GetWindowText(second))
+        wait(lambda: win32gui.GetWindowText(second) == "Monapad")
+        ctrl(second, "Z")  # The restored text itself is not an undoable insertion.
+        ctrl(second, key.VK_END)
         type_text(second, "再開")
+        wait(lambda: draft_contains(profile, "破棄した下書き再開"))
         ctrl(second, "S")
-        wait(lambda: "再開" in discarded.read_text(encoding="utf8"))
-        print("PASS: Ctrl+Shift+T reopens the discarded draft through pane history.", flush=True)
+        wait(lambda: save_dialog(pid))
+        win32gui.PostMessage(save_dialog(pid), key.WM_COMMAND, key.IDCANCEL, 0)
+        wait(lambda: not save_dialog(pid))
+        assert discarded.read_text(encoding="utf8") == "破棄した下書き"
+        print("PASS: Ctrl+P excludes discards. Reopen creates an independent untitled draft.", flush=True)
+        ctrl(second, "Z")
+        ctrl(second, "W")
+        wait(lambda: dialog_button(pid, "Don't Save"))
+        win32gui.PostMessage(dialog_button(pid, "Don't Save"), key.BM_CLICK, 0, 0)
+        wait(lambda: not dialog_button(pid, "Don't Save"))
         assert job.counts()[0] == 1
         win32gui.PostMessage(second, key.WM_CLOSE, 0, 0)
         wait(lambda: len(windows(pid)) == 1)
         win32gui.PostMessage(first, key.WM_CLOSE, 0, 0)
         assert wait_for_exit(handle) == 0
         print("PASS: clean close, no child GUI process.", flush=True)
+
+
+def backup_feedback(exe):
+    import json
+    from recovery import checkpoint
+    from shell import client_frame
+
+    with TemporaryProfileDirectory() as tmp, DesktopJob(windows=1, timeout=30) as job:
+        root = Path(tmp)
+        profile = root / "profile"
+        config = profile / "config"
+        config.mkdir(parents=True)
+        (config / "settings.json").write_text(json.dumps({
+            "theme": "Monapad Dark", "status_bar": {"experimental.show": True},
+        }), encoding="utf8")
+        doc = root / "status.txt"
+        doc.write_bytes(b"base")
+        _, pid = job.start(exe, [doc], profile)
+        wait(lambda: windows(pid) and doc.name in win32gui.GetWindowText(windows(pid)[0]))
+        hwnd = windows(pid)[0]
+        wait_for_editor(hwnd, root)
+        scale = user32.GetDpiForWindow(hwnd) / 96
+
+        def green():
+            image = client_frame(hwnd)
+            strip = image.crop((0, image.height - round(28 * scale), image.width * 2 // 3, image.height))
+            return max(g - r for _, (r, g, b) in strip.getcolors(100000))
+
+        assert green() < 30
+        ctrl(hwnd, key.VK_END)
+        win32gui.SendMessage(hwnd, key.WM_CHAR, ord("!"), 1)
+        levels = []
+        deadline = time.monotonic() + 6
+        while time.monotonic() < deadline:
+            levels.append(green())
+            if levels[-1] > 75:
+                break
+            time.sleep(.01)
+        assert levels[-1] > 75 and any(30 < value < 75 for value in levels), levels
+        time.sleep(.25)
+        for ch in "typing":
+            win32gui.SendMessage(hwnd, key.WM_CHAR, ord(ch), 1)
+            for _ in range(4):
+                time.sleep(.025)
+                assert green() > 75, "backup indicator flashed while typing"
+        wait(lambda: checkpoint(profile, doc.name, "base", "base!typing"))
+        assert doc.read_bytes() == b"base"
+        print("PASS: backup feedback fades in and stays steady during typing. Session contents are current.")
 
 
 def context_menu_positions(exe):
@@ -365,6 +448,7 @@ def untitled_language(exe):
 
 
 if __name__ == "__main__":
+    backup_feedback(Path(sys.argv[1]))
     context_menu_positions(Path(sys.argv[1]))
     save_outside_notes(Path(sys.argv[1]))
     untitled_language(Path(sys.argv[1]))

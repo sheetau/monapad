@@ -178,6 +178,7 @@ fn document_title(project: &project::Project, path: &project::ProjectPath, cx: &
 pub fn initialize(cx: &mut App) {
     cx.set_global(file_finder::LocalDocumentSource {
         load: finder_documents,
+        include: crate::recent::include_document,
         directory: crate::tab_strip::directory_hint,
         note_icon: NOTE_ICON,
     });

@@ -19,8 +19,9 @@ def run(exe):
         profile = root / "profile"
         md = root / "sample.md"
         note = root / "sample.monapad"
-        md.write_bytes(b"#   Heading\r\n\r\nBody")
-        original = b"*   one\r\n*   two\r\n\t##   notebook\r\n\t-#   note\r\n~~~\r\n#   literal\r\n~~~"
+        breaks = b"first  \r\nsecond\\\r\nthird\r\n\r\n"
+        md.write_bytes(b"#   Heading\r\n\r\n" + breaks + b"Body")
+        original = breaks + b"*   one\r\n*   two\r\n\t##   notebook\r\n\t-#   note\r\n~~~\r\n#   literal\r\n~~~"
         normalized = original.replace(b"*   ", b"- ").replace(b"##   notebook", b"## notebook").replace(b"-#   note", b"-# note").replace(b"\r\n\t-# note\r\n", b"\r\n\r\n\t-# note\r\n\r\n")
         note.write_bytes(original)
         _, pid = job.start(exe, [md, note], profile)
@@ -57,11 +58,11 @@ def run(exe):
         ctrl(hwnd, key.VK_END)
         type_text(hwnd, "!")
         ctrl(hwnd, "S")
-        wait(lambda: md.read_bytes() == b"#   Heading\r\n\r\nBody!")
+        wait(lambda: md.read_bytes() == b"#   Heading\r\n\r\n" + breaks + b"Body!")
         press(hwnd, key.VK_F5)
         time.sleep(0.3)
         ctrl(hwnd, "S")
-        wait(lambda: md.read_bytes().startswith(b"# Heading\r\n"))
+        wait(lambda: md.read_bytes() == b"# Heading\r\n\r\n" + breaks + b"Body!\r\n")
         ctrl(hwnd, "Z")
         ctrl(hwnd, "S")
         wait(lambda: md.read_bytes().startswith(b"#   Heading"))
@@ -69,7 +70,7 @@ def run(exe):
         ctrl(hwnd, key.VK_END)
         type_text(hwnd, "?")
         ctrl(hwnd, "S")
-        wait(lambda: md.read_bytes().startswith(b"# Heading\r\n") and b"Body!?" in md.read_bytes())
+        wait(lambda: md.read_bytes() == b"# Heading\r\n\r\n" + breaks + b"Body!?\r\n")
         # The first and subsequent timer saves of managed Notes have their own entry paths.
         ctrl(hwnd, "T", key.VK_MENU, key.VK_LMENU)
         type_text(hwnd, "Autosave format")

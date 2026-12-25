@@ -1,6 +1,6 @@
 //! Native document formatting through Zed's manual and on-save transactions.
 use anyhow::Result;
-use dprint_plugin_markdown::configuration::ConfigurationBuilder;
+use dprint_plugin_markdown::configuration::{ConfigurationBuilder, HardBreakKind};
 use gpui::App;
 use project::lsp_store::{NativeDocumentFormatters, NativeFormat};
 use settings::{FormatOnSave, Settings};
@@ -64,9 +64,8 @@ pub fn install(ws: &mut workspace::Workspace) {
 }
 
 fn markdown(text: &str, ranges: &[Range<usize>]) -> Result<Option<String>> {
-    // dprint escapes a final literal backslash when removing trailing spaces.
-    // Protect that whitespace so saving a Windows path or a Markdown hard break
-    // retains exactly the slashes and spaces the author typed.
+    // dprint normalizes hard breaks to one style. Protect explicit backslashes
+    // as well as the whitespace after a Windows path in mixed-style documents.
     let mut protected = String::new();
     let mut replacements = Vec::new();
     let mut prefix = String::from("MonapadTrailingSpace");
@@ -75,7 +74,7 @@ fn markdown(text: &str, ranges: &[Range<usize>]) -> Result<Option<String>> {
         let body = line.trim_end_matches(['\n', '\r']);
         let end = offset + body.len();
         let trimmed = body.trim_end_matches([' ', '\t']);
-        if trimmed.len() < body.len() && trimmed.ends_with('\\') {
+        if trimmed.ends_with('\\') && (trimmed.len() < body.len() || line.ends_with('\n')) {
             if replacements.is_empty() {
                 while text.contains(&prefix) {
                     prefix.push('Z');
@@ -130,7 +129,9 @@ fn markdown(text: &str, ranges: &[Range<usize>]) -> Result<Option<String>> {
 }
 
 fn markdown_unprotected(text: &str, ranges: &[Range<usize>]) -> Result<Option<String>> {
-    let config = ConfigurationBuilder::new().build();
+    let config = ConfigurationBuilder::new()
+        .hard_break_kind(HardBreakKind::DoubleSpace)
+        .build();
     if ranges.is_empty() {
         return Ok(dprint_plugin_markdown::format_text(
             text,
@@ -407,6 +408,19 @@ mod tests {
         let expected = "intro\n\n-# caption\n\n> first\n> second\n\nbody\n\n\t-# child";
         assert_eq!(notebook(input, &[]).unwrap().as_deref(), Some(expected));
         assert!(notebook(expected, &[]).unwrap().is_none());
+    }
+
+    #[test]
+    fn mixed_hard_breaks_survive_formatting_and_selection() {
+        let source = "#   Title\n\n日本語  \nnext\\\nlast  \nline\n";
+        let expected = source.replace("#   ", "# ");
+        for formatter in [markdown, notebook] {
+            assert_eq!(formatter(source, &[]).unwrap(), Some(expected.clone()));
+            assert!(formatter(&expected, &[]).unwrap().is_none());
+            assert!(formatter(&expected, &[0..expected.len()]).unwrap().is_none());
+        }
+        let outline = "\tfirst  \n\tsecond\\\n\tthird";
+        assert!(notebook(outline, &[]).unwrap().is_none());
     }
 
     #[test]

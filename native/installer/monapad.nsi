@@ -162,6 +162,9 @@ Section "Monapad"
   WriteRegStr SHCTX "${INSTALL_KEY}\Capabilities" "ApplicationName" "Monapad"
   WriteRegStr SHCTX "${INSTALL_KEY}\Capabilities" "ApplicationDescription" "Text editor"
   WriteRegStr SHCTX "Software\RegisteredApplications" "Monapad" "${INSTALL_KEY}\Capabilities"
+  ; Windows uses the application ProgID for other extensions chosen via Open with.
+  WriteRegStr SHCTX "Software\Classes\Applications\Monapad.exe\DefaultIcon" "" '"$INSTDIR\icons\file.ico",0'
+  WriteRegStr SHCTX "Software\Classes\Applications\Monapad.exe\shell\open\command" "" '"$INSTDIR\Monapad.exe" "%1"'
   !insertmacro EachAssociation Associate
   CreateShortcut "$SMPROGRAMS\Monapad.lnk" "$INSTDIR\Monapad.exe"
   InitPluginsDir
@@ -199,6 +202,20 @@ Section "Uninstall"
   IfFileExists "$INSTDIR\Monapad.exe" 0 +2
     Abort "Close Monapad before uninstalling."
   !insertmacro EachAssociation Unassociate
+  ReadRegStr $0 SHCTX "Software\Classes\Applications\Monapad.exe\DefaultIcon" ""
+  ${If} $0 == '"$INSTDIR\icons\file.ico",0'
+    DeleteRegValue SHCTX "Software\Classes\Applications\Monapad.exe\DefaultIcon" ""
+    DeleteRegKey /ifempty SHCTX "Software\Classes\Applications\Monapad.exe\DefaultIcon"
+  ${EndIf}
+  ReadRegStr $0 SHCTX "Software\Classes\Applications\Monapad.exe\shell\open\command" ""
+  ${If} $0 == '"$INSTDIR\Monapad.exe" "%1"'
+    DeleteRegValue SHCTX "Software\Classes\Applications\Monapad.exe\shell\open\command" ""
+    DeleteRegKey /ifempty SHCTX "Software\Classes\Applications\Monapad.exe\shell\open\command"
+    DeleteRegKey /ifempty SHCTX "Software\Classes\Applications\Monapad.exe\shell\open"
+    DeleteRegKey /ifempty SHCTX "Software\Classes\Applications\Monapad.exe\shell"
+  ${EndIf}
+  DeleteRegKey /ifempty SHCTX "Software\Classes\Applications\Monapad.exe"
+  Delete "$INSTDIR\icons\file.ico"
   DeleteRegValue SHCTX "Software\RegisteredApplications" "Monapad"
   DeleteRegKey SHCTX "${UNINSTALL_KEY}"
   DeleteRegKey SHCTX "${INSTALL_KEY}"

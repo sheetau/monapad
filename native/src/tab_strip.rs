@@ -139,9 +139,8 @@ pub fn render_model(
             || item.has_conflict(cx),
             |buffer| crate::disk_state::visible_conflict(buffer, cx),
         );
-        let warning = buffer
-            .as_ref()
-            .and_then(|buffer| crate::disk::warning_label(buffer.read(cx), conflict));
+        let warning = disk_actions.and_then(|actions| actions.warning_label(conflict));
+        let missing = disk_actions.is_some_and(|actions| actions.missing);
         let disk_indicator = comparing || warning.is_some();
         let dirty = !note && item.is_dirty(cx);
         let marked = dirty || conflict;
@@ -318,7 +317,9 @@ pub fn render_model(
                     .flex_none()
                     .text_size(rems_from_px(ui::TEXT_MD))
                     .when(preview, |name| name.italic())
-                    .text_color(if note {
+                    .text_color(if missing {
+                        Color::Warning.color(cx)
+                    } else if note {
                         cx.theme()
                             .colors()
                             .text_accent
@@ -329,7 +330,9 @@ pub fn render_model(
                         cx.theme().colors().text_disabled
                     })
                     .group_hover("notebook-tab", |label| {
-                        label.text_color(if note {
+                        label.text_color(if missing {
+                            Color::Warning.color(cx)
+                        } else if note {
                             cx.theme().colors().text_accent
                         } else {
                             cx.theme().colors().text
