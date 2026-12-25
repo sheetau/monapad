@@ -589,7 +589,7 @@ fn caption_controls(cx: &App) -> gpui::Div {
                     design::CAPTION_HEIGHT,
                 ))
                 .minimize_radius(px(design::RADIUS))
-                .symbol_offset_y(px(1. + design::FRAME_TOP / 2.)),
+                .symbol_offset_y(px(1. - design::FRAME_TOP / 2.)),
             ),
     ))
 }

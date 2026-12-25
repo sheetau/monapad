@@ -85,7 +85,7 @@ pub fn titlebar(pane: Entity<Pane>, cx: &App) -> AnyElement {
         .child(
             WindowsWindowControls::new(height)
                 .minimize_radius(px(design::RADIUS))
-                .symbol_offset_y(px(design::FRAME_TOP / 2.)),
+                .symbol_offset_y(px(-design::FRAME_TOP / 2.)),
         )
         .into_any_element()
 }
