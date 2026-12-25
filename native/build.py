@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 
-from zed_workspace import prepare_patches, sync_crate
+from zed_workspace import copy_release_executable, prepare_patches, sync_crate
 
 
 REVISION = "2f808b3c2de049ecfdbad0fdb26763cebfcaa3b4"
@@ -108,15 +108,6 @@ if __name__ == "__main__":
         helper.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(executable.with_name(helper.name), helper)
         destination = SOURCE.parent / "output/Monapad/Monapad.exe"
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        if not destination.exists() or not filecmp.cmp(executable, destination, shallow=False):
-            close_development_copy(destination)
-            with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
-                staged = Path(staging) / destination.name
-                shutil.copy2(executable, staged)
-                try:
-                    staged.replace(destination)
-                except PermissionError as error:
-                    raise SystemExit(f"Close the running {destination.name} before replacing it.") from error
+        copy_release_executable(executable, destination, close_development_copy)
         executable = destination
     print(executable, flush=True)

@@ -1,6 +1,7 @@
-"""Materialize the native crate and the ordered Zed patch series in the build cache."""
+"""Stage Monapad inputs and copy the release binary out of the Zed workspace."""
 
 from collections import Counter
+import filecmp
 import hashlib
 import json
 import os
@@ -137,3 +138,19 @@ def sync_crate(source, zed):
         if not dest.exists() or dest.read_bytes() != src.read_bytes():
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dest)
+
+
+def copy_release_executable(executable, destination, close_copy):
+    """Replace a changed development binary only after a complete local copy."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.exists() and filecmp.cmp(executable, destination, shallow=False):
+        return
+    if destination.exists():
+        close_copy(destination)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
+        staged = Path(staging) / destination.name
+        shutil.copy2(executable, staged)
+        try:
+            staged.replace(destination)
+        except PermissionError as error:
+            raise SystemExit(f"Close the running {destination.name} before replacing it.") from error

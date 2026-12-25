@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from native.zed_workspace import patch_inputs, patch_series, prepare_patches, sync_crate
+from native.zed_workspace import copy_release_executable, patch_inputs, patch_series, prepare_patches, sync_crate
 
 
 def patch(before, after):
@@ -27,6 +27,21 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_real_series(self):
         patch_inputs(Path(__file__).resolve().parents[1] / "patches")
+
+    def test_release_copy_closes_only_a_changed_destination(self):
+        binary = self.root / "target.exe"
+        output = self.root / "output/Monapad.exe"
+        closed = []
+        binary.write_bytes(b"first")
+        copy_release_executable(binary, output, closed.append)
+        self.assertEqual(output.read_bytes(), b"first")
+        copy_release_executable(binary, output, closed.append)
+        self.assertEqual(closed, [])
+        binary.write_bytes(b"second")
+        copy_release_executable(binary, output, closed.append)
+        self.assertEqual(closed, [output])
+        self.assertEqual(output.read_bytes(), b"second")
+        self.assertEqual(list(output.parent.iterdir()), [output])
 
     def test_inventory(self):
         for error, series in [
