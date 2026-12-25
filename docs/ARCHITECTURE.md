@@ -92,7 +92,9 @@ Zed's Windows caption buttons with their native symbol fonts.
 
 Keep [tab placement](../native/src/tab_strip.rs), [drag targeting](../native/src/tab_drag.rs)
 and the [drag preview](../native/src/tab_ghost.rs) consistent across window
-scales. Editor text zoom, global font size and [pane zoom](../native/src/pane_zoom.rs)
+scales. Snap each edge of the captured tab with the source window's GPUI
+pixel rounding. Preserve its original pixels and pointer grip throughout the
+drag. Editor text zoom, global font size and [pane zoom](../native/src/pane_zoom.rs)
 have independent scopes.
 
 Session data can contain private text and paths. Use synthetic documents in

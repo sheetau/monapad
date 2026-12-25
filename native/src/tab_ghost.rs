@@ -1,6 +1,6 @@
 //! A single non-activating Win32 popup follows a tab outside its source strip.
 //! It belongs to the GPUI gesture and never becomes a workspace or a saved window.
-use gpui::{Bounds, Pixels, Point};
+use gpui::{Bounds, Pixels, Point, Window};
 use std::{mem, ptr, sync::OnceLock};
 use windows_sys::{
     Win32::{
@@ -80,9 +80,12 @@ impl TabImage {
         owner: HWND,
         bounds: Bounds<Pixels>,
         anchor: Point<Pixels>,
-        scale: f32,
+        window: &Window,
     ) -> Option<Self> {
-        let device = |v: Pixels| (f32::from(v) * scale).round() as i32;
+        // Match GPUI's painted edges, including half-pixel ties at fractional DPI.
+        // Snap the far edge independently so the popup excludes the adjacent gap.
+        let scale = window.scale_factor();
+        let device = |v: Pixels| (f32::from(window.pixel_snap(v)) * scale).round() as i32;
         let left = device(bounds.left());
         let top = device(bounds.top());
         let size = SIZE {
@@ -158,9 +161,9 @@ impl TabGhost {
         owner: HWND,
         bounds: Bounds<Pixels>,
         anchor: Point<Pixels>,
-        scale: f32,
+        window: &Window,
     ) -> Option<Self> {
-        let tab = TabImage::capture(owner, bounds, anchor, scale)?;
+        let tab = TabImage::capture(owner, bounds, anchor, window)?;
         static REGISTERED: OnceLock<bool> = OnceLock::new();
         // This class and all HWNDs using it live on the GPUI thread.
         let instance = unsafe { GetModuleHandleW(ptr::null()) };

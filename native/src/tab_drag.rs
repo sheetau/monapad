@@ -122,8 +122,7 @@ impl TabSlots {
     pub fn begin_feedback(&self, bounds: Bounds<Pixels>, window: &Window, cx: &mut App) {
         let Some((_, offset)) = self.strip.motion.borrow().grab else { return };
         let Some(owner) = hwnd(window) else { return };
-        cx.default_global::<Feedback>().ghost =
-            TabGhost::new(owner, bounds, offset, window.scale_factor());
+        cx.default_global::<Feedback>().ghost = TabGhost::new(owner, bounds, offset, window);
     }
 
     pub fn lane(&self, pane: &Entity<Pane>) -> impl IntoElement {
