@@ -7,7 +7,7 @@ import time
 import win32con as key
 import win32gui
 
-from editor import ctrl, press, type_text
+from editor import ctrl, press, type_text, wait_for_editor
 from startup import wait, windows
 from windows_job import DesktopJob, TemporaryProfileDirectory
 
@@ -821,6 +821,7 @@ def compact_close_buttons(exe, screenshots=None):
         scale = ctypes.windll.user32.GetDpiForWindow(hwnd) / 96
         pt = lambda x, y: (round(x * scale), round(y * scale))
         win32gui.ShowWindow(hwnd, key.SW_RESTORE)
+        wait_for_editor(hwnd, root)
         for width, compact in [(570, True), (810, False)]:
             win32gui.SetWindowPos(hwnd, None, 40, 40, *pt(width, 500), key.SWP_NOZORDER | key.SWP_NOACTIVATE)
             check_tab(hwnd, 2, docs[1].name)
