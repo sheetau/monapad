@@ -2,7 +2,6 @@
 import json
 from pathlib import Path
 import sys
-import tempfile
 import time
 from uuid import UUID
 
@@ -182,7 +181,7 @@ def notebook_controls(exe, output=None):
     from PIL import Image
     from shell import capture, click
     from preview import pane_count
-    with tempfile.TemporaryDirectory() as tmp, DesktopJob(windows=1, timeout=35) as job:
+    with TemporaryProfileDirectory() as tmp, DesktopJob(windows=1, timeout=35) as job:
         root = Path(tmp)
         profile = root / "profile"
         evidence = output or root
@@ -289,7 +288,7 @@ def tree_titles_and_moves(exe, screenshots=None):
     from shell import capture, click
     from tab_drag import drag
     import ctypes
-    with tempfile.TemporaryDirectory() as tmp, DesktopJob(windows=1, timeout=35) as job:
+    with TemporaryProfileDirectory() as tmp, DesktopJob(windows=1, timeout=35) as job:
         root = Path(tmp)
         profile = root / "profile"
         notes = profile / "Library/Notes"
@@ -446,7 +445,7 @@ def context_menu_and_rename(exe, screenshots=None):
     from PIL import Image
     from shell import capture, click
     from tab_drag import drag
-    with tempfile.TemporaryDirectory() as tmp, DesktopJob(windows=1, timeout=35) as job:
+    with TemporaryProfileDirectory() as tmp, DesktopJob(windows=1, timeout=35) as job:
         root = Path(tmp)
         profile = root / "profile"
         notes = profile / "Library/Notes"
@@ -525,7 +524,7 @@ def context_menu_and_rename(exe, screenshots=None):
 
 def save_before_timer(exe):
     from windows_job import wait_for_exit
-    with tempfile.TemporaryDirectory() as tmp, DesktopJob(windows=1, timeout=35) as job:
+    with TemporaryProfileDirectory() as tmp, DesktopJob(windows=1, timeout=35) as job:
         root = Path(tmp)
         profile = root / "profile"
         external = root / "ordinary.txt"
@@ -654,7 +653,7 @@ def subtree_drop(exe, frames=None):
     from PIL import Image
     from shell import capture, click
     from tab_drag import drag
-    with tempfile.TemporaryDirectory() as tmp, DesktopJob(windows=1, timeout=30) as job:
+    with TemporaryProfileDirectory() as tmp, DesktopJob(windows=1, timeout=30) as job:
         root = Path(tmp)
         profile = root / "profile"
         notes = profile / "Library/Notes"
@@ -691,7 +690,7 @@ def scroll_tree(exe, screenshots=None):
     from PIL import Image
     from shell import capture, hit
     from tab_drag import drag
-    with tempfile.TemporaryDirectory() as tmp, DesktopJob(windows=1, timeout=30) as job:
+    with TemporaryProfileDirectory() as tmp, DesktopJob(windows=1, timeout=30) as job:
         root = Path(tmp)
         profile = root / "profile"
         notes = profile / "Library/Notes"

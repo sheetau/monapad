@@ -33,6 +33,14 @@ def run(exe, evidence):
         (config / "keymap.json").write_text(json.dumps([{"bindings": {"f5": "monapad::ChooseLanguage"}}]), encoding="utf8")
         time.sleep(.5)
         settings = config / "settings.json"
+
+        def tab_size_is(expected):
+            # A settings write can briefly deny access while replacing the file.
+            try:
+                return json.loads(settings.read_bytes()).get("tab_size") == expected
+            except (PermissionError, FileNotFoundError):
+                return False
+
         def command(text, image):
             ctrl(hwnd, "P", key.VK_SHIFT, key.VK_LSHIFT)
             time.sleep(.2)
@@ -53,9 +61,9 @@ def run(exe, evidence):
             labels = json.loads((locales / (lang + ".json")).read_bytes())
             before = json.loads(settings.read_bytes()).get("tab_size", 4)
             command(labels["shell.tabSize"] + " +", "palette-" + lang)
-            wait(lambda: json.loads(settings.read_bytes()).get("tab_size") == before + 1)
+            wait(lambda: tab_size_is(before + 1))
             command(labels["shell.tabSize"] + " −", "palette-decrease-" + lang)
-            wait(lambda: json.loads(settings.read_bytes()).get("tab_size") == before)
+            wait(lambda: tab_size_is(before))
             ctrl(hwnd, "F")
             time.sleep(.2)
             if evidence:
