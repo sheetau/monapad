@@ -44,7 +44,7 @@ pub fn titlebar(pane: Entity<Pane>, cx: &App) -> AnyElement {
             })
             .child(tab_strip::tab_title(item, path.as_deref(), cx))
     });
-    let height = px(design::ROW);
+    let height = px(design::ROW + design::FRAME_TOP);
     h_flex()
         .h(height)
         .w_full()
@@ -82,6 +82,10 @@ pub fn titlebar(pane: Entity<Pane>, cx: &App) -> AnyElement {
                 .window_control_area(WindowControlArea::Drag)
                 .children(title),
         )
-        .child(WindowsWindowControls::new(height))
+        .child(
+            WindowsWindowControls::new(height)
+                .minimize_radius(px(design::RADIUS))
+                .symbol_offset_y(px(design::FRAME_TOP / 2.)),
+        )
         .into_any_element()
 }

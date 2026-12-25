@@ -504,7 +504,7 @@ pub fn render_model(
             .child(
                 div().occlude()
                     .when(window.is_maximized(), |tab| {
-                        tab.extend_hitbox_to_window_top(px(design::INSET))
+                        tab.extend_hitbox_to_window_top(px(design::TAB_TOP))
                     })
                     .child(menu),
             );

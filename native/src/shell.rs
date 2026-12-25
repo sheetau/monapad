@@ -588,7 +588,8 @@ fn caption_controls(cx: &App) -> gpui::Div {
                 platform_title_bar::platforms::platform_windows::WindowsWindowControls::new(px(
                     design::CAPTION_HEIGHT,
                 ))
-                .symbol_offset_y(px(1.)),
+                .minimize_radius(px(design::RADIUS))
+                .symbol_offset_y(px(1. + design::FRAME_TOP / 2.)),
             ),
     ))
 }
@@ -657,7 +658,7 @@ impl Render for NotebookShell {
             .w_full()
             .flex_none()
             .px(px(design::INSET))
-            .pt(px(design::INSET))
+            .pt(px(design::TAB_TOP))
             .gap(px(design::COMPACT_GAP))
             .on_drag_move::<workspace::pane::DraggedTab>(crate::tab_drag::moved)
             .child(
@@ -680,7 +681,7 @@ impl Render for NotebookShell {
             let dock = workspace.dock_at_position(DockPosition::Left).read(cx);
             if workspace.panes().len() > 1 {
                 return bar
-                    .h(px(design::INSET))
+                    .h(px(design::TAB_TOP))
                     .p_0()
                     .window_control_area(WindowControlArea::Drag)
                     .child(caption_controls(cx));
@@ -725,7 +726,7 @@ impl Render for NotebookShell {
                 bar = bar.child(self.tab_track(pane, tabs));
             }
         }
-        bar.h(px(design::INSET + design::ROW + design::GAP))
+        bar.h(px(design::CAPTION_HEIGHT + design::GAP))
             .pb(px(design::GAP))
             .child(caption_space())
             .child(caption_controls(cx))

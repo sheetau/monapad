@@ -88,7 +88,10 @@ excerpt must survive restoration.
 Reuse [shared geometry](../native/src/design.rs), [theme roles](../native/src/themes.rs)
 and [catalog keys](../native/locales/README.md). Route menus, shortcuts and the
 palette through the same action. Keep editor focus during caption drags and use
-Zed's Windows caption buttons with their native symbol fonts.
+Zed's Windows caption buttons with their native symbol fonts. Give the tab
+strip its full inset below the top frame pixel. Align the caption buttons
+with the tab faces at the bottom and round only the minimize button's lower
+left corner to the tab radius. Extend maximized tab targets to the top edge.
 
 Keep [tab placement](../native/src/tab_strip.rs), [drag targeting](../native/src/tab_drag.rs)
 and the [drag preview](../native/src/tab_ghost.rs) consistent across window

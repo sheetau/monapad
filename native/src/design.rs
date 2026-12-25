@@ -6,7 +6,10 @@ pub const INSET: f32 = 5.;
 pub const GAP: f32 = 5.;
 pub const COMPACT_GAP: f32 = 2.;
 pub const ROW: f32 = 24.;
-pub const CAPTION_HEIGHT: f32 = ROW + INSET;
+// Keep the full inset below the topmost Windows frame pixel.
+pub const FRAME_TOP: f32 = 1.;
+pub const TAB_TOP: f32 = INSET + FRAME_TOP;
+pub const CAPTION_HEIGHT: f32 = ROW + TAB_TOP;
 pub const EDITOR_TOP_PADDING: f32 = 15.;
 pub const FOCUS_TOP_PADDING: f32 = 50.;
 pub const CONTROL: f32 = 22.;

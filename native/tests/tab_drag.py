@@ -489,7 +489,7 @@ def maximized_tab_edge(exe):
                 if len(faces) == 3:
                     break
         assert len(faces) == 3
-        for y in range(round(5 * scale)):
+        for y in range(round(6 * scale)):
             for left, right in faces:
                 for x in (left, (left + right) // 2, right - 1):
                     assert hit(hwnd, x, y, move_first=False) == key.HTCLIENT, (x, y)
@@ -498,8 +498,8 @@ def maximized_tab_edge(exe):
             assert hit(hwnd, width_px - round(23 * scale), y, False) == key.HTCLOSE
 
         def tab_pixels():
-            return client_frame(hwnd).crop((faces[0][0], round(5 * scale),
-                                            faces[0][1], round(29 * scale))).tobytes()
+            return client_frame(hwnd).crop((faces[0][0], round(6 * scale),
+                                            faces[0][1], round(30 * scale))).tobytes()
 
         hit(hwnd, *pt(400, 180))
         idle = tab_pixels()

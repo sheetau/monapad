@@ -1,16 +1,22 @@
 --- a/crates/platform_title_bar/src/platforms/platform_windows.rs
 +++ b/crates/platform_title_bar/src/platforms/platform_windows.rs
-@@ -5,11 +5,17 @@
+@@ -5,11 +5,23 @@
  #[derive(IntoElement)]
  pub struct WindowsWindowControls {
      button_height: Pixels,
 +    symbol_offset_y: Pixels,
++    minimize_radius: Pixels,
  }
  
  impl WindowsWindowControls {
      pub fn new(button_height: Pixels) -> Self {
 -        Self { button_height }
-+        Self { button_height, symbol_offset_y: px(0.) }
++        Self { button_height, symbol_offset_y: px(0.), minimize_radius: px(0.) }
++    }
++
++    pub fn minimize_radius(mut self, radius: Pixels) -> Self {
++        self.minimize_radius = radius;
++        self
 +    }
 +
 +    pub fn symbol_offset_y(mut self, offset: Pixels) -> Self {
@@ -19,7 +25,7 @@
      }
  
      #[cfg(not(target_os = "windows"))]
-@@ -33,7 +39,7 @@
+@@ -33,7 +45,7 @@
  }
  
  impl RenderOnce for WindowsWindowControls {
@@ -28,7 +34,7 @@
          div()
              .id("windows-window-controls")
              .font_family(Self::get_font())
-@@ -43,19 +49,17 @@
+@@ -43,19 +55,17 @@
              .content_stretch()
              .max_h(self.button_height)
              .min_h(self.button_height)
@@ -42,13 +48,13 @@
 -            })
 -            .child(WindowsCaptionButton::Close)
 +            .flex_none()
-+            .child(WindowsCaptionButton::Minimize.button(self.symbol_offset_y, window, cx))
++            .child(WindowsCaptionButton::Minimize.button(&self, window, cx))
 +            .child((if window.is_maximized() {
 +                WindowsCaptionButton::Restore
 +            } else {
 +                WindowsCaptionButton::Maximize
-+            }).button(self.symbol_offset_y, window, cx))
-+            .child(WindowsCaptionButton::Close.button(self.symbol_offset_y, window, cx))
++            }).button(&self, window, cx))
++            .child(WindowsCaptionButton::Close.button(&self, window, cx))
      }
  }
  
@@ -56,23 +62,33 @@
  enum WindowsCaptionButton {
      Minimize,
      Restore,
-@@ -94,8 +98,8 @@
+@@ -94,8 +104,8 @@
      }
  }
  
 -impl RenderOnce for WindowsCaptionButton {
 -    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
 +impl WindowsCaptionButton {
-+    fn button(self, offset: Pixels, window: &Window, cx: &App) -> impl IntoElement {
++    fn button(self, controls: &WindowsWindowControls, window: &Window, cx: &App) -> impl IntoElement {
          let enabled = match &self {
              Self::Minimize => window.is_minimizable(),
              Self::Restore | Self::Maximize => window.is_resizable(),
-@@ -143,6 +147,6 @@
+@@ -131,6 +141,9 @@
+             .justify_center()
+             .content_center()
+             .occlude()
++            .when(matches!(self, Self::Minimize), |button| {
++                button.rounded_bl(controls.minimize_radius)
++            })
+             .w(px(36.))
+             .h_full()
+             .text_size(px(10.0))
+@@ -143,6 +156,6 @@
                      .active(|style| style.bg(active_bg).text_color(active_fg))
              })
              .window_control_area(self.control_area())
 -            .child(self.icon())
-+            .child(div().relative().top(offset).child(self.icon()))
++            .child(div().relative().top(controls.symbol_offset_y).child(self.icon()))
      }
  }
 --- a/crates/workspace/src/dock.rs

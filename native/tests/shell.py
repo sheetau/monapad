@@ -112,12 +112,14 @@ def check_frame(image_path, scale):
             return im.getpixel((round(scale * x), round(scale * y)))
         # The outer inset and the gutter after the sidebar are both 5px.
         left = 5
-        top = 34
+        top = 35
+        assert pixel(80, 5) == pixel(80, 30) == (26, 26, 30)
+        assert pixel(80, 6) == pixel(80, 29) == (36, 36, 41)
         assert pixel(left, top) == (26, 26, 30), ("outside rounded corner", pixel(left, top))
         assert pixel(left - 1, 120) == (26, 26, 30)
         assert pixel(left, 120) == pixel(530, top) == (36, 36, 41), "Editor outline"
         assert pixel(left + 12, 120) == (18, 18, 20)
-        assert pixel(530, 33) == (26, 26, 30), "toolbar separator"
+        assert pixel(530, top - 1) == (26, 26, 30), "toolbar separator"
         bottom = im.height / scale - 6
         assert pixel(left, bottom) == (26, 26, 30)
         assert pixel(left + 12, bottom) == (36, 36, 41)
@@ -181,10 +183,23 @@ def run(exe, screenshots):
             for inset, expected in [(1, key.HTCLOSE), (23, key.HTCLOSE), (59, key.HTMAXBUTTON), (95, key.HTMINBUTTON), (110, key.HTTOP)]:
                 assert hit(hwnd, width - inset * scale, y * scale, False) == expected, (inset, y)
         assert hit(hwnd, 60 * scale, 4 * scale, False) == key.HTTOP
-        assert hit(hwnd, 60 * scale, 5 * scale, False) == key.HTCLIENT
+        assert hit(hwnd, 60 * scale, 6 * scale, False) == key.HTCLIENT
         assert hit(hwnd, 60 * scale, 16 * scale, False) == key.HTCLIENT
         assert hit(hwnd, width - 2 * scale, 16 * scale, False) == key.HTCLOSE
-        print("PASS: native hit tests identify three 36-pixel caption controls and the drag region.")
+        # Hover exposes each button's actual painted background and lower corners.
+        for inset in (108, 72, 36):
+            left = width - round(inset * scale)
+            hit(hwnd, left + round(18 * scale), round(16 * scale))
+            time.sleep(.15)
+            frame = client_frame(hwnd)
+            bottom = round(30 * scale)
+            background = frame.getpixel((left, bottom))
+            hover = frame.getpixel((left + round(8 * scale), bottom - 1))
+            assert hover != background
+            assert frame.getpixel((left, bottom - 1)) == (background if inset == 108 else hover)
+            assert frame.getpixel((left + round(36 * scale) - 1, bottom - 1)) == hover
+        hit(hwnd, width - round(175 * scale), round(16 * scale))
+        print("PASS: aligned Windows caption controls, rounded minimize corner and native hit targets.")
         ctrl(hwnd, "1")
         wait(lambda: docs[0].name in win32gui.GetWindowText(hwnd))
         evidence = screenshots or root
@@ -201,7 +216,7 @@ def run(exe, screenshots):
             def menu_pixel(x, y):
                 return menu.getpixel((round(x * scale), round(y * scale)))
             assert menu_pixel(8, 48) == border
-            assert menu_pixel(100, 107) == border
+            assert menu_pixel(100, 108) == border
         hit(hwnd, 100 * scale, 46 * scale)
         time.sleep(0.25)
         capture(hwnd, evidence, "file-menu")
@@ -223,7 +238,7 @@ def run(exe, screenshots):
                 assert diagonal.crop(region).tobytes() == file.crop(region).tobytes()
             x = round(146 * scale)
             assert crossing.getpixel((x, round(46 * scale))) == (26, 26, 30)
-            assert crossing.getpixel((x, round(69 * scale))) == (36, 36, 41)
+            assert crossing.getpixel((x, round(70 * scale))) == (36, 36, 41)
             assert file.crop(region).tobytes() == crossing.crop(region).tobytes()
             assert edit.crop(region).tobytes() != file.crop(region).tobytes()
             assert edit.crop(region).getextrema()[2][1] > 100, "The sibling submenu must remain open"

@@ -71,7 +71,7 @@ def run(exe, output=None):
         hit(hwnd, 550 * scale, 18 * scale)
         dark = palette("syntax-dark", (86, 156, 214), (207, 93, 110))
         def first_ink(x1, x2):
-            for y in range(round(34 * scale), round(88 * scale)):
+            for y in range(round(35 * scale), round(88 * scale)):
                 for x in range(round(x1 * scale), round(x2 * scale)):
                     red, _, blue = dark.getpixel((x, y))
                     if blue - red > 24:
@@ -92,10 +92,10 @@ def run(exe, output=None):
         assert marker.getextrema()[1][1] in range(52, 68), "Second heading marker must fade into the paper."
         hit(hwnd, 16 * scale, 17 * scale)
         hover = frame("menu-hover")
-        assert at(dark, 15, 13) == (86, 91, 102)
-        assert at(hover, 15, 13) == (86, 156, 214)
-        assert at(hover, 8, 9) == at(dark, 8, 9)
-        assert at(hover, 9, 13) != at(hover, 15, 13)  # antialiased stroke cap
+        assert at(dark, 15, 14) == (86, 91, 102)
+        assert at(hover, 15, 14) == (86, 156, 214)
+        assert at(hover, 8, 10) == at(dark, 8, 10)
+        assert at(hover, 9, 14) != at(hover, 15, 14)  # antialiased stroke cap
         hit(hwnd, 550 * scale, 18 * scale)
         press(hwnd, key.VK_F6)
         wait((keymap.parent / "hide-syntax-colors").is_file)
@@ -179,7 +179,7 @@ def run(exe, output=None):
         time.sleep(0.3)
         assert hit(hwnd, 1092 * scale, 17 * scale) == key.HTCLOSE
         assert hit(hwnd, 1092 * scale, 348 * scale) != key.HTCLOSE
-        assert at(nested, 15, 13) == (86, 91, 102)
+        assert at(nested, 15, 14) == (86, 91, 102)
         keymap.write_text(json.dumps([{"bindings": {"f7": "monapad::ShowNotes"}}]), encoding="utf8")
         time.sleep(0.4)
         press(hwnd, key.VK_F7)
@@ -187,7 +187,7 @@ def run(exe, output=None):
         sidebar = frame("three-panes-sidebar")
         for x, y in ((15, 31), (250, 31), (920, 31)):
             assert hit(hwnd, x * scale, y * scale, False) == key.HTCAPTION, (x, y)
-        assert at(sidebar, 15, 13) == (86, 91, 102)
+        assert at(sidebar, 15, 14) == (86, 91, 102)
         assert hit(hwnd, 1092 * scale, 17 * scale) == key.HTCLOSE
         keymap.write_text(json.dumps([{"bindings": {"f8": "workspace::ZoomIn"}}]), encoding="utf8")
         click(hwnd, 750, 190, scale)
@@ -782,7 +782,7 @@ def focus_column(exe, evidence):
             capture(hwnd, evidence or root, name)
             with Image.open((evidence or root) / (name + ".png")) as image:
                 frame = image.convert("RGB")
-            # At scroll origin the first glyph follows the 24px header and 50px inset.
+            # At scroll origin the first glyph follows the 25px header and 50px inset.
             first_y = next(y / scale for y in range(round(25 * scale), round(120 * scale))
                            if any(max(frame.getpixel((x, y))) > 95
                                   for x in range(round(65 * scale), frame.width - round(120 * scale), 2)))
