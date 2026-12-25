@@ -19,6 +19,9 @@ from startup import wait, windows
 from windows_job import DesktopJob, wait_for_exit
 
 
+DIFF_BORDER_Y = 35 + 44  # Tab strip and comparison toolbar.
+
+
 def glyph_color(image, x, y, scale):
     box = tuple(round(v * scale) for v in (x - 7, y - 7, x + 8, y + 8))
     return max(image_pixels(image.crop(box).convert("RGB")), key=sum)
@@ -59,7 +62,7 @@ def run(exe, frames):
                 capture(hwnd, evidence, "diff-toolbar")
                 with Image.open(evidence / "diff-toolbar.png") as image:
                     # The diff toolbar's bottom border spans the text viewport.
-                    return image.getpixel((image.width // 3, round(78 * scale))) == (36, 36, 41)
+                    return image.getpixel((image.width // 3, round(DIFF_BORDER_Y * scale))) == (36, 36, 41)
 
             wait(shows_diff)
             capture(hwnd, evidence, "single-tab-file-diff")
@@ -368,7 +371,7 @@ def comparison_menus(exe, frames):
 
         def comparing():
             image = frame("status-toggle")
-            return image.getpixel((image.width // 3, round(78 * scale))) == (36, 36, 41)
+            return image.getpixel((image.width // 3, round(DIFF_BORDER_Y * scale))) == (36, 36, 41)
 
         ctrl(hwnd, "1")
         ctrl(hwnd, key.VK_END)
