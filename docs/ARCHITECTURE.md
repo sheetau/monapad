@@ -100,6 +100,11 @@ pixel rounding. Preserve its original pixels and pointer grip throughout the
 drag. Editor text zoom, global font size and [pane zoom](../native/src/pane_zoom.rs)
 have independent scopes.
 
+Use the editor's maximum scroll position for the scrollbar, markers and
+minimap. The full track includes the top inset in both normal and focused
+panes. With no scroll travel the thumb fills the track. Refresh cached
+markers when the distance per display row changes, even at fixed window size.
+
 Session data can contain private text and paths. Use synthetic documents in
 fixtures and reports. Changes to [sharing](../native/src/share.rs), update
 requests or stored data should include a review of [Privacy](../PRIVACY.md).

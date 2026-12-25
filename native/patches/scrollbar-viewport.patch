@@ -1,0 +1,123 @@
+--- a/crates/editor/src/element.rs
++++ b/crates/editor/src/element.rs
+@@ -6168,7 +6168,12 @@
+                         }
+                     }
+ 
+-                    if let Some(thumb_bounds) = scrollbar_layout.thumb_bounds {
++                    // A stationary vertical thumb fills the track. Keep it paint-only
++                    // so an empty document has no draggable range.
++                    let thumb = scrollbar_layout.thumb_bounds.or_else(|| {
++                        (axis == ScrollbarAxis::Vertical).then_some(hitbox.bounds)
++                    });
++                    if let Some(thumb_bounds) = thumb {
+                         let scrollbar_thumb_color = match scrollbar_layout.thumb_state {
+                             ScrollbarThumbState::Dragging => {
+                                 cx.theme().colors().scrollbar_thumb_active_background
+@@ -6384,7 +6389,7 @@
+             }
+             if !editor
+                 .scrollbar_marker_state
+-                .should_refresh(scrollbar_layout.hitbox.size)
++                .should_refresh(scrollbar_layout.hitbox.size, scrollbar_layout.text_unit_size)
+             {
+                 return;
+             }
+@@ -6398,6 +6403,7 @@
+             editor.scrollbar_marker_state.pending_refresh =
+                 Some(cx.spawn_in(window, async move |editor, cx| {
+                     let scrollbar_size = scrollbar_layout.hitbox.size;
++                    let row_height = scrollbar_layout.text_unit_size;
+                     let scrollbar_markers = cx
+                         .background_spawn(async move {
+                             let max_point = snapshot.display_snapshot.buffer_snapshot().max_point();
+@@ -6551,6 +6557,7 @@
+                     editor.update(cx, |editor, cx| {
+                         editor.scrollbar_marker_state.markers = scrollbar_markers;
+                         editor.scrollbar_marker_state.scrollbar_size = scrollbar_size;
++                        editor.scrollbar_marker_state.row_height = row_height;
+                         editor.scrollbar_marker_state.pending_refresh = None;
+                         cx.notify();
+                     })?;
+@@ -9211,17 +9218,17 @@
+                     )
+                     .width;
+ 
+-                    let scrollbar_layout_information = ScrollbarLayoutInformation::new(
+-                        text_hitbox.bounds,
++                    // Scrollbars, markers and the minimap share the actual scroll limit.
++                    // The viewport already includes its top inset. Only the editor's
++                    // scroll policy determines how far that viewport can travel.
++                    let scrollbar_layout_information = ScrollbarLayoutInformation {
++                        editor_bounds: text_hitbox.bounds,
+                         glyph_grid_cell,
+-                        size(
+-                            longest_line_width,
+-                            Pixels::from(max_row.as_f64() * f64::from(line_height)) + top_padding,
++                        scroll_range: size(
++                            longest_line_width + longest_line_blame_width,
++                            bounds.size.height + Pixels::from(max_scroll_top * f64::from(line_height)),
+                         ),
+-                        longest_line_blame_width,
+-                        EditorSettings::get_global(cx),
+-                        scroll_beyond_last_line,
+-                    );
++                    };
+ 
+                     let mut scroll_width = scrollbar_layout_information.scroll_range.width;
+ 
+@@ -10211,33 +10218,6 @@
+     scroll_range: Size<Pixels>,
+     /// The space available for one glyph in the editor.
+     glyph_grid_cell: Size<Pixels>,
+-}
+-
+-impl ScrollbarLayoutInformation {
+-    pub fn new(
+-        editor_bounds: Bounds<Pixels>,
+-        glyph_grid_cell: Size<Pixels>,
+-        document_size: Size<Pixels>,
+-        longest_line_blame_width: Pixels,
+-        settings: &EditorSettings,
+-        scroll_beyond_last_line: ScrollBeyondLastLine,
+-    ) -> Self {
+-        let vertical_overscroll = match scroll_beyond_last_line {
+-            ScrollBeyondLastLine::OnePage => editor_bounds.size.height,
+-            ScrollBeyondLastLine::Off => glyph_grid_cell.height,
+-            ScrollBeyondLastLine::VerticalScrollMargin => {
+-                (1.0 + settings.vertical_scroll_margin) as f32 * glyph_grid_cell.height
+-            }
+-        };
+-
+-        let overscroll = size(longest_line_blame_width, vertical_overscroll);
+-
+-        ScrollbarLayoutInformation {
+-            editor_bounds,
+-            scroll_range: document_size + overscroll,
+-            glyph_grid_cell,
+-        }
+-    }
+ }
+ 
+ pub struct EditorLayout {
+--- a/crates/editor/src/editor.rs
++++ b/crates/editor/src/editor.rs
+@@ -662,14 +662,16 @@
+ #[derive(Default)]
+ struct ScrollbarMarkerState {
+     scrollbar_size: Size<Pixels>,
++    row_height: Pixels,
+     dirty: bool,
+     markers: Arc<[PaintQuad]>,
+     pending_refresh: Option<Task<Result<()>>>,
+ }
+ 
+ impl ScrollbarMarkerState {
+-    fn should_refresh(&self, scrollbar_size: Size<Pixels>) -> bool {
+-        self.pending_refresh.is_none() && (self.scrollbar_size != scrollbar_size || self.dirty)
++    fn should_refresh(&self, scrollbar_size: Size<Pixels>, row_height: Pixels) -> bool {
++        self.pending_refresh.is_none()
++            && (self.dirty || self.scrollbar_size != scrollbar_size || self.row_height != row_height)
+     }
+ }
+ 

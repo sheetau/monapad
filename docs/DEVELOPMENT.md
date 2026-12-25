@@ -86,6 +86,7 @@ this table. Keep non-GUI unit tests in `native/tests/test_*.py`.
 | External changes, missing files and comparison | `editor disk_view merge recovery` |
 | Shortcuts and translated UI | `keymap localization` |
 | Window controls, menus, themes, gutters and zoom | `shell appearance gutter zoom` |
+| Editor padding, scrollbar range, markers and minimap | `scrollbar appearance` |
 | Tab movement, detach and mixed-DPI displays | `tab_drag display_scale` |
 
 The runner invokes the scripts in [native/tests](../native/tests/). For

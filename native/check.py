@@ -12,7 +12,7 @@ EXE = ROOT / "output/Monapad/Monapad.exe"
 GUI = (
     "startup", "editor", "formatting", "preview", "recovery", "reopen", "notes",
     "search", "merge", "disk_view", "keymap", "localization", "shell", "appearance",
-    "gutter", "zoom", "tab_drag", "display_scale",
+    "gutter", "zoom", "scrollbar", "tab_drag", "display_scale",
 )
 
 
