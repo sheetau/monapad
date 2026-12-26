@@ -373,12 +373,17 @@ def external_split(exe):
             frame = client_frame(dest)
             return [n for n, p in enumerate(samples) if frame.getpixel(p) != before.getpixel(p)]
 
-        def over(point, quadrants, cancel=True):
+        def over(point, quadrants, cancel=True, via=()):
             target = win32gui.ScreenToClient(source, win32gui.ClientToScreen(dest, point))
 
             def held():
                 check_drop_cursor(source, destination=dest)
-                wait(lambda: highlight() == quadrants)
+                for x, expected in via:
+                    screen = win32gui.ClientToScreen(dest, (x, point[1]))
+                    mouse(source, key.WM_MOUSEMOVE, win32gui.ScreenToClient(source, screen), key.MK_LBUTTON)
+                    wait(lambda: highlight() == expected, seconds=2)
+                mouse(source, key.WM_MOUSEMOVE, target, key.MK_LBUTTON)
+                wait(lambda: highlight() == quadrants, seconds=2)
 
             drag(source, (75, 16), target, cancel=cancel, held=held)
             if cancel:
@@ -389,12 +394,15 @@ def external_split(exe):
         over((width // 2, 50), [0, 1])
         over((width // 2, height - 20), [2, 3])
         over((width - 20, height // 2), [1, 3])
-        over((width // 2, height // 2), [1, 3], cancel=False)
+        # Cross the central area without releasing. Both halves are well
+        # outside the edge bands, where the native pane chooses a direction.
+        over((width // 3, height // 2), [0, 2], cancel=False,
+             via=[(2 * width // 3, [1, 3]), (width // 3, [0, 2]), (width // 2, [1, 3])])
         wait(lambda: windows(pid) == [dest] and not visible_ghosts())
         wait(lambda: pane_count(profile, "Editor") == 2)
-        click(dest, width // 4, height // 2, 1)
-        wait(lambda: stayed.name in win32gui.GetWindowText(dest))
         click(dest, 3 * width // 4, height // 2, 1)
+        wait(lambda: stayed.name in win32gui.GetWindowText(dest))
+        click(dest, width // 4, height // 2, 1)
         wait(lambda: moved.name in win32gui.GetWindowText(dest))
         assert moved.read_bytes() == b"moved"
         ctrl(dest, "S")
@@ -403,7 +411,7 @@ def external_split(exe):
         ctrl(dest, "S")
         wait(lambda: moved.read_bytes() == b"moved")
         assert stayed.read_bytes() == b"stayed"
-        print("PASS: cross-window split previews, Escape, right split, source closure, Save and Undo.")
+        print("PASS: cross-window split previews, Escape, left split, source closure, Save and Undo.")
 
 
 def control_edge(hwnd, left, right):
@@ -777,12 +785,26 @@ def unavailable_surfaces(exe):
         def reject(owner, under, start, end):
             point = win32gui.ClientToScreen(under, end)
             assert win32gui.WindowFromPoint(point) == under, (owner, under, end)
+
+            def second_slot():
+                return hit(owner, 340, 17, move_first=False)
+
+            if owner == source:
+                wait(lambda: second_slot() == key.HTCLIENT)
+
             def check():
                 actual = drag_cursor(owner)
                 assert actual == prohibited, (start, end, cursor_resource(owner))
                 win32gui.SendMessage(under, key.WM_SETCURSOR, under, key.HTCLIENT | (key.WM_MOUSEMOVE << 16))
                 assert drag_cursor(owner) == prohibited, end
+                if owner == source:
+                    # While the ghost is held, only one of the two tabs remains.
+                    wait(lambda: second_slot() == key.HTCAPTION, seconds=2)
+                    assert len(visible_ghosts()) == 1
+
             drag(owner, start, win32gui.ScreenToClient(owner, point), held=check)
+            if owner == source:
+                wait(lambda: second_slot() == key.HTCLIENT)
             assert set(windows(pid)) == {source, dest} and not visible_ghosts()
             assert docs[0].name in win32gui.GetWindowText(dest)
             check_tab(source, 1, docs[1].name)

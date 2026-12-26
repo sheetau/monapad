@@ -601,10 +601,16 @@ fn destination<R>(
                 Some(ExternalDrop::Strip(pane, placement))
             } else {
                 body_at(ws, pos, cx).map(|pane| {
-                    // The strip owns insertion. In the center use the default
-                    // split direction, just like the keyboard split command.
-                    let direction = Pane::split_direction_at(pane.read(cx).tab_drop_bounds(), pos, cx)
-                        .unwrap_or(SplitDirection::Right);
+                    let bounds = pane.read(cx).tab_drop_bounds();
+                    // Keep Zed's edge targets. Where a local drag would merge,
+                    // split on the pointer's side of the receiving pane.
+                    let direction = Pane::split_direction_at(bounds, pos, cx).unwrap_or_else(|| {
+                        if pos.x < bounds.center().x {
+                            SplitDirection::Left
+                        } else {
+                            SplitDirection::Right
+                        }
+                    });
                     ExternalDrop::Split(pane, direction)
                 })
             };
@@ -669,7 +675,8 @@ pub fn moved(event: &gpui::DragMoveEvent<DraggedTab>, window: &mut Window, cx: &
             slots.slide(tab, position, cx);
             None
         } else {
-            slots.leave_lane((!pinned && !control).then_some(id));
+            let copying = control && !matches!(site, LocalDrop::Forbidden);
+            slots.leave_lane((!copying).then_some(id));
             match &site {
                 LocalDrop::Strip(pane) => slots.placement(position, pane, cx).map(|p| p.mark),
                 _ => None,
@@ -698,7 +705,8 @@ pub fn moved(event: &gpui::DragMoveEvent<DraggedTab>, window: &mut Window, cx: &
         target.and_then(|(_, hint)| hint)
     };
     if let Some(slots) = window_slots(window, &owner, cx) {
-        slots.leave_lane((cursor != DropCursor::Forbidden).then_some(id));
+        // A forbidden target changes the cursor, not the source strip.
+        slots.leave_lane(Some(id));
         window.refresh();
     }
     update_target(true, None, cx);
